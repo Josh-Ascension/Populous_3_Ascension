@@ -1909,16 +1909,18 @@ var edition: String:
 		pass        # read-only: chosen at launch (--edition), never assigned
 
 
-# The edition a launch asks for: the `--edition` argument when valid, else the
-# one picked on this process's launch chooser, else the stored one when valid,
-# else Faithful.
+# The edition a launch asks for: the one picked in this process (the launch
+# chooser, the main menu's switch), else the `--edition` argument when valid,
+# else the stored one when valid, else Faithful. The pick comes first because it
+# is always the later answer: a save of the other edition relaunches the game
+# with the flag, and the switch then did nothing until the player quit.
 static func resolve_edition(args: PackedStringArray, stored := "", harness := false,
 		chosen := "") -> String:
+	if chosen in EDITIONS:
+		return chosen
 	for i in range(args.size() - 1):
 		if args[i] == "--edition" and args[i + 1] in EDITIONS:
 			return args[i + 1]
-	if chosen in EDITIONS:
-		return chosen
 	# A harness run reads no stored edition: Faithful unless it asks.
 	return stored if (stored in EDITIONS and not harness) else "faithful"
 

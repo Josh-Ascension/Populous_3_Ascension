@@ -193,7 +193,7 @@ func _build() -> void:
 		Model.converter_command("", "", _converter_override()))
 	var installer_ok := _installer_ok
 	_installer.disabled = not installer_ok
-	_installer_note = _label(("No Windows PC? Choose the GOG offline installer "
+	_installer_note = _label(("No Windows PC, or a patched copy? Choose the GOG offline installer "
 		+ "(its name starts with setup_populous_the_beginning) instead; it is unpacked during conversion.")
 		if installer_ok else ("The installer route needs innoextract, which this build does "
 		+ "not include. Install the game with GOG first, then choose its folder."), 13, MUTED)

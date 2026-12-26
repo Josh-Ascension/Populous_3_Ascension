@@ -188,6 +188,7 @@ const SPELL_COST_CONSTANT := {
 	1062: "SPELL_QUAKE",        # EARTHQUAKE
 	1063: "SPELL_FLATTEN",      # FLATTEN
 	1064: "SPELL_VOLCANO",      # VOLCANO
+	1242: "SPELL_SHIELD",       # INT_M_SPELL_SHIELD_COST (0x48f93b reads spell 19's value)
 }
 # --- INT_CP_FREE_ENTRIES (1236) — how many ORDERS the player can still take on
 #

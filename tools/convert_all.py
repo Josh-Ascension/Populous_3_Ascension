@@ -63,7 +63,6 @@ import time
 import zipfile
 
 CONVERTER_VERSION = 1
-EXE_SHA256 = "815ba8a550f571c38b602cf3386f65aab942667a4a2d9c7096b3660deac2eacd"
 CONSTANT_SHA256 = "e905e513c798171d5540082565b8addc9f54e5851006b56e8d1976687ba42f24"
 CAMPAIGN_LEVEL_BYTES = 192137
 V102_FILES = "v102_files.json"   # tools/make_v102_files.py   # campaign maps; the rest are stubs
@@ -78,6 +77,7 @@ else:
     REPO = os.path.abspath(os.path.join(TOOLS, ".."))
 if TOOLS not in sys.path:
     sys.path.insert(0, TOOLS)
+import exe_tables   # which copies of D3DPopTB.exe convert correctly
 
 # Real stdout is kept for the protocol; fd 1 is pointed at stderr so nothing a
 # child script (or a subprocess it spawns) prints can interleave with it.
@@ -337,13 +337,16 @@ def check_source(game):
     if not const:
         raise Fail("levels/constant.dat not found in %s" % game, 2)
     he, hc = sha256(exe), sha256(const)
-    if he != EXE_SHA256:
-        raise Fail("D3DPopTB.exe is not the supported build (GOG 1.02). Its SHA-256 is "
-                   "%s (%d bytes), expected %s. The converters read tables at fixed addresses, "
-                   "so another build would convert into garbage. If this copy came from "
+    # Any copy whose tables are the retail 1.02 ones converts to the same files.
+    with open(exe, "rb") as f:
+        tables = exe_tables.tables_sha256(f.read())
+    if tables != exe_tables.TABLES_SHA256:
+        raise Fail("D3DPopTB.exe does not hold the 1.02 tables. Its SHA-256 is "
+                   "%s (%d bytes); the tables' is %s. The converters read them at fixed addresses, "
+                   "so this build would convert into garbage. If this copy came from "
                    "elsewhere (a CD, a patch), please report the hash at "
                    "https://github.com/Josh-Ascension/Populous_3_Ascension/issues"
-                   % (he, os.path.getsize(exe), EXE_SHA256), 2)
+                   % (he, os.path.getsize(exe), tables or "unreadable"), 2)
     if hc != CONSTANT_SHA256:
         raise Fail("levels/constant.dat is not the supported version. Its SHA-256 is "
                    "%s, expected %s." % (hc, CONSTANT_SHA256), 2)
@@ -499,6 +502,7 @@ def main(argv=None):
             zip_path = os.path.join(out, "gamedata.zip")
             count = write_zip(work, zip_path)
             manifest = {"converter_version": CONVERTER_VERSION, "exe_sha256": exe_sha,
+                        "exe_tables_sha256": exe_tables.TABLES_SHA256,
                         "constant_sha256": const_sha, "file_count": count,
                         "skipped": skipped, "profile_skipped": profile_skipped}
             mod = modified_copy(game)

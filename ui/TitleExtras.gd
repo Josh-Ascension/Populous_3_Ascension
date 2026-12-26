@@ -62,6 +62,8 @@ func _drive(i: int) -> void:
 	for _k in range(20):
 		await get_tree().process_frame
 	for down in [true, false]:
+		if not is_inside_tree():
+			return                 # the press switched edition: a new menu is up
 		var ev := InputEventMouseButton.new()
 		ev.button_index = MOUSE_BUTTON_LEFT
 		ev.pressed = down

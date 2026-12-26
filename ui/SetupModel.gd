@@ -20,9 +20,26 @@ extends RefCounted
 const CONVERTER_VERSION := 1
 
 # The retail 1.02 build the decoders read at fixed addresses (GOG's; the Steam
-# release, app 2616430, ships the same two files byte for byte). Another build
-# would convert into plausible garbage, so anything else is refused.
+# release, app 2616430, ships the same two files byte for byte). A patched copy
+# is as good when the parts the converter reads are 1.02's: EXE_TABLES_SHA256
+# hashes just those (the official US 1.01, the community 1.03 and the D3D fix all
+# match). Another build would convert into plausible garbage, so it is refused.
+# tools/exe_tables.py holds the same numbers and says how they were found.
 const EXE_SHA256 := "815ba8a550f571c38b602cf3386f65aab942667a4a2d9c7096b3660deac2eacd"
+const EXE_TABLES_SHA256 := "243573ece486053292115d3f3a1850081ca060af03704de352211a79d817af54"
+const EXE_REGIONS := [
+	[0x401000, 0x4000],
+	[0x40b000, 0x1000],
+	[0x457000, 0x3000],
+	[0x45b000, 0x1000],
+	[0x48b000, 0x1000],
+	[0x4a4000, 0x1000],
+	[0x4c3000, 0x3000],
+	[0x4fd000, 0x2000],
+	[0x58f000, 0x8578],
+	[0x598000, 0x58600],
+]
+const EXE_IGNORED := [0x5d54d8]
 const CONSTANT_SHA256 := "e905e513c798171d5540082565b8addc9f54e5851006b56e8d1976687ba42f24"
 const EXE_NAME := "D3DPopTB.exe"
 const CONSTANT_PATH := "levels/constant.dat"
@@ -59,7 +76,8 @@ static func manifest_problem(m: Dictionary, version := CONVERTER_VERSION,
 		return "manifest has no converter_version"
 	if int(m["converter_version"]) != version:
 		return "converter version %d, this build needs %d" % [int(m["converter_version"]), version]
-	if String(m.get("exe_sha256", "")).to_lower() != exe_sha:
+	if String(m.get("exe_sha256", "")).to_lower() != exe_sha \
+			and String(m.get("exe_tables_sha256", "")) != EXE_TABLES_SHA256:
 		return "converted from a different %s" % EXE_NAME
 	if String(m.get("constant_sha256", "")).to_lower() != const_sha:
 		return "converted from a different constant.dat"
@@ -88,7 +106,7 @@ static func have_valid_data(dir: String, version := CONVERTER_VERSION) -> bool:
 
 # {"ok": bool, "error": String, "uw": bool}. Names the first thing wrong.
 static func check_game_dir(dir: String, exe_sha := EXE_SHA256,
-		const_sha := CONSTANT_SHA256) -> Dictionary:
+		const_sha := CONSTANT_SHA256, tables_sha := EXE_TABLES_SHA256) -> Dictionary:
 	var out := {"ok": false, "error": "", "uw": false}
 	if dir == "" or not DirAccess.dir_exists_absolute(dir):
 		out["error"] = "That folder does not exist."
@@ -106,10 +124,12 @@ static func check_game_dir(dir: String, exe_sha := EXE_SHA256,
 		out["error"] = "%s is missing from this folder." % EXE_NAME
 		return out
 	var got_exe := FileAccess.get_sha256(exe)
-	if got_exe != exe_sha:
-		out["error"] = ("This %s is not version 1.02 (the GOG or Steam release) the "
-			+ "converter reads, so converting it would give broken data. Install the GOG or "
-			+ "Steam release of Populous: The Beginning and choose that folder.") % EXE_NAME \
+	if got_exe != exe_sha and exe_tables_sha256(FileAccess.get_file_as_bytes(exe)) != tables_sha:
+		out["error"] = ("This %s is not a version 1.02 file Setup recognises, so converting "
+			+ "it could give broken data. It may have been changed by a patch. You don't need "
+			+ "to reinstall the game: if you own it on GOG, download the offline installer, "
+			+ "don't run it, and pick it with Browse for the GOG installer. Your installed "
+			+ "copy is not touched.") % EXE_NAME \
 			+ version_report(exe, got_exe)
 		return out
 	var cpath := dir.path_join(CONSTANT_PATH)
@@ -124,6 +144,46 @@ static func check_game_dir(dir: String, exe_sha := EXE_SHA256,
 	out["ok"] = true
 	out["uw"] = FileAccess.file_exists(dir.path_join("D3DPopTBUW.exe"))
 	return out
+
+
+# The hash of EXE_REGIONS as the program loads them, "" when `blob` is not a
+# program holding them all. The same sum as tools/exe_tables.py.
+static func exe_tables_sha256(blob: PackedByteArray, regions: Array = EXE_REGIONS,
+		ignored: Array = EXE_IGNORED) -> String:
+	if blob.size() < 0x40 or blob.decode_u16(0) != 0x5a4d:            # MZ
+		return ""
+	var pe := int(blob.decode_u32(0x3c))
+	if pe + 56 > blob.size() or blob.decode_u32(pe) != 0x4550:        # PE
+		return ""
+	var count := int(blob.decode_u16(pe + 6))
+	var first := pe + 24 + int(blob.decode_u16(pe + 20))
+	var base := int(blob.decode_u32(pe + 52))
+	if first + 40 * count > blob.size():
+		return ""
+	var h := HashingContext.new()
+	h.start(HashingContext.HASH_SHA256)
+	for r in regions:
+		var part := PackedByteArray()
+		for i in range(count):
+			var s := first + 40 * i
+			var vsize := int(blob.decode_u32(s + 8))
+			var rsize := int(blob.decode_u32(s + 16))
+			var raw := int(blob.decode_u32(s + 20))
+			var at: int = int(r[0]) - base - int(blob.decode_u32(s + 12))
+			if at < 0 or at + int(r[1]) > maxi(vsize, rsize):
+				continue
+			if at < rsize:
+				part = blob.slice(mini(raw + at, blob.size()),
+					mini(raw + mini(at + int(r[1]), rsize), blob.size()))
+			part.resize(int(r[1]))        # past the file's part: zeros, as loaded
+			break
+		if part.is_empty():
+			return ""
+		for a in ignored:
+			if int(a) >= int(r[0]) and int(a) < int(r[0]) + int(r[1]):
+				part[int(a) - int(r[0])] = 0
+		h.update(part)
+	return h.finish().hex_encode()
 
 
 const ISSUES_URL := "github.com/Josh-Ascension/Populous_3_Ascension/issues"

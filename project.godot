@@ -39,6 +39,16 @@ textures/vram_compression/import_etc2_astc=true
 
 textures/canvas_textures/default_texture_filter=0
 anti_aliasing/quality/msaa_3d=2
+; OURS: no depth pre-pass. The camera looks down at a fixed angle, so little is
+; hidden behind anything else, and the pre-pass (every opaque mesh drawn once
+; for depth before it is drawn again) cost more than the overdraw it saves:
+; GTX 1650, 1080p, Ascension defaults, GPU time per frame 14-36% lower on
+; levels 1, 14 and 25 (level 25: 14.4 -> 12.3 ms at the default view, 31.1 ->
+; 22.7 ms overhead), with no visible change. It must be
+; set at start-up: Godot 4.7 switched at run time (ProjectSettings.set_setting)
+; drew no opaque geometry at all. A/B: an override.cfg beside the project or the
+; executable with `[rendering]` / `driver/depth_prepass/enable=true`.
+driver/depth_prepass/enable=false
 
 [filesystem]
 

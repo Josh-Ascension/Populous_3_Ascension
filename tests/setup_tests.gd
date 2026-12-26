@@ -56,6 +56,37 @@ func _constants(t) -> void:
 	t.eq(Model.CONVERTER_VERSION, 1, "setup: the converter contract's version is 1")
 
 
+# A patched program is judged by the tables the converter reads, not as a whole.
+# Offsets: 1.02's .text and .data load at 0x401000 / 0x598000.
+func _exe_tables(t, exe: PackedByteArray) -> void:
+	var want: String = Model.EXE_TABLES_SHA256
+	t.eq(Model.exe_tables_sha256(exe), want, "exe tables: retail 1.02 has the expected hash")
+	var text := _file_offset(exe, 0x4b13c3)
+	var flag := _file_offset(exe, 0x5d54d8)
+	var p := exe.duplicate()
+	p[text] = 0x60                       # the D3D fix's first byte
+	p[_file_offset(exe, 0x4a59e0)] = 0x64    # the 1.01 program's CD check
+	p[flag] = 0
+	t.eq(Model.exe_tables_sha256(p), want, "exe tables: a patch to code the converter never reads is fine")
+	for va in [0x5a7228, 0x5aa5f0, 0x40b1de]:   # buildings, constant bindings, a hut's model id
+		p = exe.duplicate()
+		p[_file_offset(exe, va)] ^= 1
+		t.check(Model.exe_tables_sha256(p) != want, "exe tables: one changed byte at 0x%x is refused" % va)
+	t.eq(Model.exe_tables_sha256(exe.slice(0, 5000)).length() == 64 \
+		and Model.exe_tables_sha256(exe.slice(0, 5000)) == want, false, "exe tables: a cut-off file is refused")
+	t.eq(Model.exe_tables_sha256("not a program".to_utf8_buffer()), "", "exe tables: not a program at all")
+
+
+func _file_offset(exe: PackedByteArray, va: int) -> int:
+	var pe := int(exe.decode_u32(0x3c))
+	var first := pe + 24 + int(exe.decode_u16(pe + 20))
+	for i in range(int(exe.decode_u16(pe + 6))):
+		var at: int = va - 0x400000 - int(exe.decode_u32(first + 40 * i + 12))
+		if at >= 0 and at < int(exe.decode_u32(first + 40 * i + 16)):
+			return int(exe.decode_u32(first + 40 * i + 20)) + at
+	return -1
+
+
 func _manifest(t) -> void:
 	var good := {"converter_version": 1, "exe_sha256": Model.EXE_SHA256,
 		"constant_sha256": Model.CONSTANT_SHA256, "file_count": 6813}
@@ -71,6 +102,12 @@ func _manifest(t) -> void:
 	var ex := good.duplicate()
 	ex["exe_sha256"] = "00".repeat(32)
 	t.check(Model.manifest_problem(ex) != "", "manifest: data from another exe is refused")
+	var patched := good.duplicate()
+	patched["exe_sha256"] = "00".repeat(32)
+	patched["exe_tables_sha256"] = Model.EXE_TABLES_SHA256
+	t.eq(Model.manifest_problem(patched), "", "manifest: data from a patched copy with 1.02's tables is accepted")
+	patched["exe_tables_sha256"] = "00".repeat(32)
+	t.check(Model.manifest_problem(patched) != "", "manifest: ...and refused with other tables")
 	var up_case := good.duplicate()
 	up_case["exe_sha256"] = String(Model.EXE_SHA256).to_upper()
 	t.eq(Model.manifest_problem(up_case), "", "manifest: hash case does not matter")
@@ -112,6 +149,9 @@ func _game_dir(t) -> void:
 	_write(base + "/levels/constant.dat", "constants")
 	r = Model.check_game_dir(base)
 	t.check(not r["ok"] and String(r["error"]).contains("1.02"), "game: a different exe is refused, naming 1.02")
+	t.check(String(r["error"]).contains("Browse for the GOG installer")
+		and String(r["error"]).contains("don't need to reinstall"),
+		"game: ...and offers the installer route instead of a reinstall")
 	# The GOG installer route: a cheap check here, the converter does the rest.
 	t.check(not Model.check_installer(base + "/nope.exe")["ok"], "installer: a missing file is refused")
 	t.check(String(Model.check_installer(base + "/levels/constant.dat")["error"]).contains("setup_populous"),
@@ -165,6 +205,7 @@ func _game_dir(t) -> void:
 	var real := ProjectSettings.globalize_path("res://oldgamefiles/extracted")
 	if DirAccess.dir_exists_absolute(real) and FileAccess.file_exists(real + "/D3DPopTB.exe"):
 		t.check(Model.check_game_dir(real)["ok"], "game: the retail GOG 1.02 folder passes (real hashes)")
+		_exe_tables(t, FileAccess.get_file_as_bytes(real + "/D3DPopTB.exe"))
 	else:
 		t.skipped += 1
 		print("  skip: the retail folder is not in this checkout")

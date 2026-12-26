@@ -81,6 +81,9 @@ func _report_count_drift() -> void:
 			+ "not, a check in it is conditional on something that varies)")
 	if not _only.is_empty():
 		return
+	for name in _skip:                # run by the other process: keep its count
+		if _prev_counts.has(name):
+			_counts[name] = _prev_counts[name]
 	var f := FileAccess.open(COUNTS_PATH, FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify(_counts))
@@ -102,6 +105,9 @@ func _report_count_drift() -> void:
 # where a four-minute suite per perturbation is what stops anyone doing it.
 # A filtered run never writes the per-test counts (they would be partial).
 var _only := OS.get_environment("POP_TEST_ONLY").split(",", false)
+# POP_TEST_SKIP=test_a,... runs everything else: tools/run_tests.sh gives the
+# slowest tests a process of their own.
+var _skip := OS.get_environment("POP_TEST_SKIP").split(",", false)
 # POP_TEST_MEM=1 prints Godot's static memory after every test (TEST_MEM lines):
 # how a memory leak between tests is found.
 var _mem_report := OS.get_environment("POP_TEST_MEM") != ""
@@ -118,7 +124,7 @@ static func _rss_mb() -> int:
 
 
 func _run(name: String) -> void:
-	if not _only.is_empty() and not _only.has(name):
+	if (not _only.is_empty() and not _only.has(name)) or _skip.has(name):
 		return
 	var p := passed
 	var f := failed
@@ -897,6 +903,10 @@ func _init() -> void:
 	_run("test_crew_wood_at_door")
 	_run("test_building_wobble")
 	_run("test_housed_mana")
+	_run("test_wood_death_ejects")
+	_run("test_ai_put_in_ejects_lodger")
+	_run("test_soak_main_errors")
+	_run("test_ground_scatter")
 	_run("test_command_mana")
 	_run("test_land_sparkles")
 	_run("test_land_sparkle_stall_window")
@@ -935,6 +945,8 @@ func _init() -> void:
 	_run("test_model_shade_law")
 	_run("test_asc_model_shade")
 	_run("test_asc_model_file_cache")
+	_run("test_no_depth_prepass")
+	_run("test_asc_model_texture_memory")
 	_run("test_pray_pose_clock")
 	_run("test_capture_badge")
 	_run("test_fog_of_war")
@@ -25541,6 +25553,63 @@ func test_housed_mana() -> void:
 		b.unregister(502)
 
 
+# A building that dies of DAMAGE puts its occupants out, as a dismantled one
+# does: both go through the engine's one teardown, FUN_00403860. A tornado hit
+# (Tornado, Hurricane) drops wood without the accumulator's stage-3 eject, so
+# its lodgers stayed inside the damaged hut, and the wood-death sweep erased it
+# with them still flagged inside and still on the census - unseen, unkillable:
+# the owner's population never reached 0 and the level could not be won
+# (issue #6, level 2's green huts). Hammering a hut the tornado had already
+# brought below stage 3 left them the same way.
+func test_wood_death_ejects() -> void:
+	print("\n-- a building that dies of damage puts its occupants out --")
+	const People := preload("res://sim/People.gd")
+	const Person := preload("res://sim/Person.gd")
+	const Bld := preload("res://sim/Buildings.gd")
+	var GameConstants = load("res://sim/GameConstants.gd")
+	var c = GameConstants.new()
+	if not c.load_file():
+		skipped += 1
+		print("  (skip: no constants)")
+		return
+	for how in ["tornado", "tornado then hammered"]:
+		var ppl = People.new()
+		var b = Bld.new(c)
+		b.register(1, "obj145", 64, 64, 0, 1, 3)          # a green hut, 300 wood
+		b.set_capacity(1, 3)
+		var a: Dictionary = ppl.spawn(Person.M_PERSON_BRAVE, 3, 64, 67)
+		var d: Dictionary = ppl.spawn(Person.M_PERSON_WARRIOR, 3, 65, 67)
+		check(b.enter(1, 3, a) and b.enter(1, 3, d), how + ": two go inside")
+		ppl.census_resync()
+		eq(ppl.count(3), 2, how + ": both on the census inside")
+		var events: Array = []
+		var hits := 3 if how == "tornado" else 1
+		for _i in range(hits):                            # 100 wood a hit
+			b.tornado_hit(1, 0)
+			events.append_array(b.turn(PopWorld.new()))
+		if how != "tornado":
+			# followers' blows into the accumulator, a load of wood out per
+			# threshold - from stage 2 now, under the stage-3 eject
+			b.get_building(1)["dmg"] = 0xffff
+			for _t in range(64):
+				events.append_array(b.turn(PopWorld.new()))
+				if b.get_building(1) == null or (b.get_building(1) as Dictionary).is_empty():
+					break
+		var gone: bool = b.get_building(1) == null or (b.get_building(1) as Dictionary).is_empty()
+		check(gone, how + ": the building is gone")
+		var ejected := []
+		for e in events:
+			if String(e.get("kind", "")) == "eject":
+				ejected.append_array(e.get("people", []))
+		check(ejected.has(a) and ejected.has(d), how + ": an eject event hands both lodgers back (%d)" % ejected.size())
+		eq(int(a["flags"]) & Bld.FLAG_IN_BUILDING, 0, how + ": the brave is no longer flagged inside")
+		eq(int(d["flags"]) & Bld.FLAG_IN_BUILDING, 0, how + ": nor the warrior")
+		a["dead"] = true
+		d["dead"] = true
+		ppl.census_resync()
+		eq(ppl.count(3), 0, how + ": once they are killed outside, the tribe's population is 0")
+
+
 func test_spell_range_ring() -> void:
 	print("\n-- spell range ring --")
 	const Ring = preload("res://render/SpellRangeRing.gd")
@@ -28570,8 +28639,11 @@ func test_ai_game_sim() -> void:
 		# an absence there, not an oversight here.
 		eq(sim.internal(0, 1049), 0, "BURN has no cost constant, so 0")
 		eq(sim.internal(0, 1065), 0, "…nor WRATH_OF_GOD")
-		eq(GameAISim.SPELL_COST_CONSTANT.size(), 15,
-			"fifteen of the seventeen cost symbols map to a constant")
+		# SHIELD sits apart at 1242: the engine reads spell 19's cost (0x48f93b).
+		eq(sim.internal(0, 1242), consts.geti("SPELL_SHIELD", -1),
+			"symbol 1242 is MAGICAL SHIELD's cost")
+		eq(GameAISim.SPELL_COST_CONSTANT.size(), 16,
+			"fifteen of the seventeen 1049..1065 symbols, and 1242")
 
 	# Every unmodelled symbol answers 0 — the engine's own default arm — and
 	# the seam records that it was ASKED, so the holes are visible.
@@ -65618,7 +65690,7 @@ func test_ascension_options() -> void:
 	eq(St.resolve_edition(PackedStringArray([]), "faithful", false, "ascension"), "ascension",
 		"the launch chooser's pick wins over the stored edition")
 	eq(St.resolve_edition(PackedStringArray(["--edition", "faithful"]), "", false, "ascension"),
-		"faithful", "...but --edition still wins over it")
+		"ascension", "the main menu's switch wins over the flag the game was started with")
 	# --- the launch chooser: asks a player's plain launch, once per process ---
 	var lc_keep: String = St.launch_choice
 	St.launch_choice = ""
@@ -76234,6 +76306,21 @@ func test_cycle_breaker() -> void:
 # docs/ascension/README.md "Debris"). A shattered Meshy building throws chunks
 # of itself instead of the original's face polygons - the SAME pieces, flown by
 # the same engine arithmetic (sim/DebrisFlight.gd); only the drawing changes.
+func test_no_depth_prepass() -> void:
+	# OURS (project.godot [rendering]): the depth pre-pass stays off. With the
+	# fixed downward camera it cost more than the overdraw it saved (GTX 1650,
+	# 1080p: GPU time per frame 14-36% lower on levels 1, 14 and 25).
+	# Saving Project Settings in the editor can quietly put it back. It is not an
+	# Options row because Godot 4.7 cannot switch it while running: set through
+	# ProjectSettings mid-game, the opaque pass drew nothing.
+	print("\n[depth pre-pass]")
+	eq(ProjectSettings.get_setting("rendering/driver/depth_prepass/enable", true), false,
+		"depth pre-pass: off in project.godot (an override.cfg turning it on is an A/B)")
+	var txt := FileAccess.get_file_as_string("res://project.godot")
+	check(txt.contains("driver/depth_prepass/enable=false"),
+		"depth pre-pass: ...written in project.godot itself, not only an override")
+
+
 func test_asc_model_file_cache() -> void:
 	# A level change builds a new AscensionModels. The glbs the last level parsed
 	# are not read and decoded again (a Meshy building file is ~0.5 s); the new
@@ -76278,6 +76365,104 @@ func test_asc_model_file_cache() -> void:
 	eq(AM.parse_count, n1 + 2, "parse cache: a file two levels back is parsed again")
 	AM.clear_parse_cache()
 	eq(AM.parse_cached_count(), 0, "parse cache: clear_parse_cache() empties it")
+
+
+# TEXTURE MEMORY (AscensionModels "TEXTURE MEMORY"). A model's albedo goes to
+# the GPU once, finished by cap_textures (capped, mipmapped): the parse cache's
+# glb material and every loader's ShaderMaterial share that one texture instead
+# of the cache keeping a second, never drawn copy. The albedos stay uncompressed
+# (a tribe panel's mask is a few levels of the texel's blue); the object-space
+# normal maps are RGB565 unless --asc-tex-compress 0, and kept across levels.
+func test_asc_model_texture_memory() -> void:
+	print("\n[ascension model texture memory]")
+	var AM = load("res://render/AscensionModels.gd")
+	if not FileAccess.file_exists(AM.meshy_building_glb("dwelling1_large_tribes")):
+		print("  SKIP - no Meshy dwellings")
+		skipped += 1
+		return
+	check(AM.rgb565_ok("vulkan") and AM.rgb565_ok("d3d12") and not AM.rgb565_ok("metal"),
+		"RGB565 normal maps: not on Metal, where Godot swaps their red and blue")
+	var was_comp: int = AM._tex_compress
+	var was_crest: String = AM.crest_look
+	AM.crest_look = "meshy"
+	for comp in [1, 0]:
+		var tag := "compress %d: " % comp
+		AM._tex_compress = comp
+		eq(AM.tex_compress(), comp == 1, tag + "tex_compress() follows the switch")
+		AM.clear_parse_cache()
+		var am = AM.new()
+		# --- a tribe-panel dwelling (obj150, the red large hut)
+		var mesh: ArrayMesh = am.hut_meshy_mesh("obj150", "meshy")
+		check(mesh != null and mesh.get_surface_count() > 0, tag + "obj150 loads")
+		if mesh == null or mesh.get_surface_count() == 0:
+			continue
+		var mat := mesh.surface_get_material(0) as ShaderMaterial
+		var tex: Texture2D = mat.get_shader_parameter("albedo_tex") if mat != null else null
+		check(tex != null and tex.has_meta(AM.TEX_READY), tag + "obj150: the albedo is a finished model texture")
+		if tex == null:
+			continue
+		var img := tex.get_image()
+		check(img != null and img.has_mipmaps() and not img.is_compressed(),
+			tag + "obj150: ...mipmapped, uncompressed (the tribe panel reads its texels)")
+		check(img != null and maxi(img.get_width(), img.get_height()) <= AM.tex_max(),
+			tag + "obj150: ...within the texture cap")
+		# one copy: the parse cache's glb material holds that same texture
+		var cached := 0
+		var other := 0
+		for pk in AM._parse_cache:
+			for part in AM._parse_cache[pk]:
+				var pm: Mesh = part[1]
+				for si in range(pm.get_surface_count()):
+					var bm = pm.surface_get_material(si)
+					if bm is BaseMaterial3D and (bm as BaseMaterial3D).albedo_texture != null:
+						if (bm as BaseMaterial3D).albedo_texture == tex:
+							cached += 1
+						elif not (bm as BaseMaterial3D).albedo_texture.has_meta(AM.TEX_READY):
+							other += 1
+		check(cached > 0, tag + "the parse cache's glb material holds the very texture drawn")
+		eq(other, 0, tag + "...and no glb albedo is kept unfinished beside it")
+		var am2 = AM.new()
+		var mesh2: ArrayMesh = am2.hut_meshy_mesh("obj150", "meshy")
+		var mat2: ShaderMaterial = (mesh2.surface_get_material(0) as ShaderMaterial) if mesh2 != null else null
+		check(mat2 != null and mat2 != mat and mat2.get_shader_parameter("albedo_tex") == tex,
+			tag + "the next level's loader: its own material, the same texture")
+		# its object-space normal map, made once a session
+		var nt: Texture2D = mat.get_shader_parameter("normal_tex")
+		if nt == null:
+			print("  SKIP normal map - obj150 has none")
+			skipped += 1
+		else:
+			var ni := nt.get_image()
+			check(ni.has_mipmaps() and maxi(ni.get_width(), ni.get_height()) <= AM.tex_max(),
+				tag + "the normal map: mipmapped, within the cap")
+			eq(ni.get_format(), Image.FORMAT_RGB565 if comp == 1 else Image.FORMAT_RGB8,
+				tag + "the normal map: %s" % ("RGB565" if comp == 1 else "RGB8"))
+			check(mat2 != null and mat2.get_shader_parameter("normal_tex") == nt,
+				tag + "the next level's loader draws the same normal map")
+			AM.clear_parse_cache()
+			var am3 = AM.new()
+			var mesh3: ArrayMesh = am3.hut_meshy_mesh("obj150", "meshy")
+			var mat3: ShaderMaterial = (mesh3.surface_get_material(0) as ShaderMaterial) if mesh3 != null else null
+			check(mat3 != null and mat3.get_shader_parameter("normal_tex") is Texture2D
+				and mat3.get_shader_parameter("normal_tex") != nt,
+				tag + "clear_parse_cache() makes the next loader read the normal map again")
+		# the crest painted on it
+		am.set_crest_look("new")
+		var crest: Texture2D = mat.get_shader_parameter("albedo_tex")
+		if crest != null and crest != tex:
+			var ci := crest.get_image()
+			check(ci.has_mipmaps() and not ci.is_compressed(),
+				tag + "the crest texture: mipmapped, uncompressed (format %d)" % ci.get_format())
+		am.set_crest_look("meshy")
+		# --- a model without a panel (obj013, a tree): same rule
+		var tree: ArrayMesh = am.mesh_for("obj013")
+		var tm: ShaderMaterial = (tree.surface_get_material(0) as ShaderMaterial) if tree != null and tree.get_surface_count() > 0 else null
+		var tt: Texture2D = tm.get_shader_parameter("albedo_tex") if tm != null else null
+		check(tt != null and tt.has_meta(AM.TEX_READY) and tt.get_image().has_mipmaps(),
+			tag + "obj013: the albedo is a finished, mipmapped model texture")
+	AM._tex_compress = was_comp
+	AM.crest_look = was_crest
+	AM.clear_parse_cache()
 
 
 func test_asc_debris() -> void:

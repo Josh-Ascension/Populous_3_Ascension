@@ -477,13 +477,70 @@ static func tex_max() -> int:
 	return _tex_max
 
 
+# TEXTURE MEMORY (OURS). Measured on level 25 at the default view (2026-12-23,
+# Godot's texture count under lavapipe): the Ascension models held 769 of the
+# game's 1241 MB of textures, three ways:
+# - 202 MB was a second, never drawn copy of every capped albedo: cap_textures'
+#   texture stayed in the parse cache's glb material while _material_from drew a
+#   mipmapped copy of it. cap_textures now makes the finished texture, and the
+#   cache and every loader share it.
+# - 288 MB of object-space normal maps (_normal_map), as RGBA8. They go up as
+#   RGB565 (2 bytes a texel, half): 2.3 deg off on average, 6 at most, and the
+#   frame moved 0.2-0.4/255 on average, no pixel more than 8 (same frozen frame,
+#   closest and default zoom). Not S3TC: BC1 bent them 7 deg on average and 26
+#   at the 95th percentile, and they replace the shading normal outright.
+# - 275 MB of albedos, as RGBA8, left so: BC1 shifts a texel a few levels, and a
+#   tribe-panel material (48 of the level's 52 albedos, 74 of the 97 in the
+#   glbs) finds its glyph panel in a 6-14/255 window on the texel's blue
+#   (ASC_TRIBE_PANEL): the panel broke into grey and brown patches at the
+#   closest zoom. The other four would have saved 17 MB, for the GPU
+#   compressor's start-up and ~10 ms a texture.
+# Together: 1241 -> 883 MB on level 25 (--asc-tex-compress 0: 1019).
+# `--asc-tex-compress 0` keeps the normal maps RGB8 for an A/B, as Metal always
+# does (rgb565_ok).
+const TEX_COMPRESS := true
+const TEX_READY := &"asc_tex_ready"   # meta on a texture model_texture() made
+static var _tex_compress := -1
+
+
+# Godot 4.6.3's Metal driver samples RGB565 with red and blue swapped: an orange
+# texel draws blue, and a normal map lights the model from the wrong side (level
+# 25's roofs and trees went pale and green on an M1). Macs keep RGB8, which
+# still leaves level 25 ~230 MB better off than two copies did.
+static func rgb565_ok(driver: String) -> bool:
+	return driver != "metal"
+
+
+static func tex_compress() -> bool:
+	if _tex_compress < 0:
+		_tex_compress = 1 if TEX_COMPRESS and rgb565_ok(
+			RenderingServer.get_current_rendering_driver_name()) else 0
+		var ua := LaunchArgs.user_args()
+		var i := ua.find("--asc-tex-compress")
+		if i >= 0 and i + 1 < ua.size():
+			_tex_compress = 0 if ua[i + 1] == "0" else 1
+	return _tex_compress == 1
+
+
+# The texture a model material draws with: `img` mipmapped, marked as finished.
+# Consumes `img`.
+static func model_texture(img: Image) -> ImageTexture:
+	if img.is_compressed() and not img.has_mipmaps():
+		img.decompress()
+	if not img.is_compressed() and not img.has_mipmaps():
+		img.generate_mipmaps()
+	var t := ImageTexture.create_from_image(img)
+	t.set_meta(TEX_READY, true)
+	return t
+
+
 # Halve every texture the parsed glb's materials use until it fits tex_max(),
 # before the scene is generated from them (materials are built at parse time,
 # so it is their texture slots that are replaced, not GLTFState's image list).
+# The albedo, the one slot _material_from draws, is made the finished texture
+# here (model_texture), so the parse cache and every loader share one copy.
 static func cap_textures(st: GLTFState) -> void:
 	var cap := tex_max()
-	if cap <= 0:
-		return
 	var done := {}
 	for m in st.get_materials():
 		if not (m is BaseMaterial3D):
@@ -493,7 +550,9 @@ static func cap_textures(st: GLTFState) -> void:
 				BaseMaterial3D.TEXTURE_ORM, BaseMaterial3D.TEXTURE_ROUGHNESS,
 				BaseMaterial3D.TEXTURE_METALLIC, BaseMaterial3D.TEXTURE_EMISSION]:
 			var t: Texture2D = bm.get_texture(slot)
-			if t == null or maxi(t.get_width(), t.get_height()) <= cap:
+			var albedo: bool = slot == BaseMaterial3D.TEXTURE_ALBEDO
+			if t == null or t.has_meta(TEX_READY) or (not albedo
+					and (cap <= 0 or maxi(t.get_width(), t.get_height()) <= cap)):
 				continue
 			var k := t.get_rid()
 			if not done.has(k):
@@ -504,12 +563,15 @@ static func cap_textures(st: GLTFState) -> void:
 					if img.is_compressed():
 						img.decompress()
 					var mips := img.has_mipmaps()
-					while maxi(img.get_width(), img.get_height()) > cap:
+					while cap > 0 and maxi(img.get_width(), img.get_height()) > cap:
 						img.resize(maxi(1, img.get_width() / 2),
 							maxi(1, img.get_height() / 2), Image.INTERPOLATE_BILINEAR)
-					if mips and not img.has_mipmaps():
-						img.generate_mipmaps()
-					done[k] = ImageTexture.create_from_image(img)
+					if albedo:
+						done[k] = model_texture(img)
+					else:
+						if mips and not img.has_mipmaps():
+							img.generate_mipmaps()
+						done[k] = ImageTexture.create_from_image(img)
 			bm.set_texture(slot, done[k])
 
 
@@ -636,6 +698,7 @@ func _load_file(path: String) -> void:
 # cache would keep every model a long session ever drew resident on the GPU
 # (all 110 files: ~590 MB measured headless). A new loader drops the rest.
 static var _parse_cache := {}
+static var _normal_cache := {}  # normal map path|cap|rgb565 -> Texture2D (_normal_map), same LIMIT
 static var _parse_used := {}    # cache key -> the loader generation that last used it
 static var _generation := 0     # bumped by every new loader
 static var parse_count := 0     # files actually parsed this session (tests)
@@ -643,15 +706,18 @@ static var parse_count := 0     # files actually parsed this session (tests)
 
 func _init() -> void:
 	_generation += 1
-	for pk in _parse_cache.keys():
-		if int(_parse_used.get(pk, 0)) < _generation - 1:
-			_parse_cache.erase(pk)
-			_parse_used.erase(pk)
+	for cache in [_parse_cache, _normal_cache]:
+		for pk in cache.keys():
+			if int(_parse_used.get(pk, 0)) < _generation - 1:
+				cache.erase(pk)
+				_parse_used.erase(pk)
 
 
-# Forget every parsed file (tests that need a fresh read; DataMount at quit).
+# Forget every parsed file and normal map (tests that need a fresh read;
+# DataMount at quit).
 static func clear_parse_cache() -> void:
 	_parse_cache.clear()
+	_normal_cache.clear()
 	_parse_used.clear()
 
 
@@ -704,18 +770,16 @@ func _material_from(src: Material) -> ShaderMaterial:
 		tex = (src as BaseMaterial3D).albedo_texture
 	if tex != null:
 		# two glb materials on one image (a stone and a fullbright "_lit"
-		# material) share one GPU texture
+		# material) share one GPU texture; one cap_textures made is drawn as is
 		var src_tex := tex
-		if _tex_cache.has(src_tex):
+		if tex.has_meta(TEX_READY):
+			pass
+		elif _tex_cache.has(src_tex):
 			tex = _tex_cache[src_tex]
 		else:
 			var img: Image = tex.get_image()
-			if img != null:
-				if img.is_compressed():
-					img.decompress()
-				if not img.has_mipmaps():
-					img.generate_mipmaps()
-				tex = ImageTexture.create_from_image(img)
+			if img != null and not img.is_empty():
+				tex = model_texture(img)
 			_tex_cache[src_tex] = tex
 		sm.set_shader_parameter("albedo_tex", tex)
 	# A material that ships "<name>_normal.png" beside the glbs (the sculpted
@@ -874,7 +938,7 @@ func _crest_texture(key: String, plain: Texture2D) -> Texture2D:
 			if ov.get_size() == base.get_size():
 				base.blend_rect(ov, Rect2i(Vector2i.ZERO, ov.get_size()), Vector2i.ZERO)
 				base.generate_mipmaps()
-				out = ImageTexture.create_from_image(base)
+				out = model_texture(base)
 	_crest_tex[key] = out
 	return out
 
@@ -904,19 +968,34 @@ static func normal_map_path(material_name: String) -> String:
 
 # The object-space normal map for a glb material, or null when it has none.
 # Loaded at runtime (CLAUDE.md: never through the import pipeline), linear
-# data, mipmapped.
+# data, mipmapped, halved to tex_max() like the albedos (the trees' was 2048^2,
+# 22 MB, over a 768^2 albedo), RGB565 when tex_compress() (TEXTURE MEMORY).
+# Kept across levels like the parsed glbs (_normal_cache): the PNG decode and
+# the conversion, ~35 ms a map, are paid once a session, not once a level.
 func _normal_map(material_name: String) -> Texture2D:
 	if material_name == "":
 		return null
 	var path := normal_map_path(material_name)
 	if not FileAccess.file_exists(path):
 		return null
+	var nk := "%s|%d|%d" % [path, tex_max(), int(tex_compress())]
+	_parse_used[nk] = _generation
+	if _normal_cache.has(nk):
+		return _normal_cache[nk]
 	var img := Image.load_from_file(path)
 	if img == null or img.is_empty():
 		return null
 	img.convert(Image.FORMAT_RGB8)
+	var cap := tex_max()
+	while cap > 0 and maxi(img.get_width(), img.get_height()) > cap:
+		img.resize(maxi(1, img.get_width() / 2), maxi(1, img.get_height() / 2),
+			Image.INTERPOLATE_BILINEAR)
 	img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
+	if tex_compress():
+		img.convert(Image.FORMAT_RGB565)
+	var t := ImageTexture.create_from_image(img)
+	_normal_cache[nk] = t
+	return t
 
 
 # model_ascension.gdshader with ASC_NORMAL_MAP defined (the define goes right
