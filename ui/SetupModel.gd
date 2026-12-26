@@ -95,6 +95,15 @@ static func read_manifest(path: String) -> Dictionary:
 	return j.data if j.data is Dictionary else {}
 
 
+# The line Setup adds when the converter had to leave the expansion out (a copy
+# that lacks some of its files), or "".
+static func left_out_note(m: Dictionary) -> String:
+	if String(m.get("uw_left_out", "")) == "":
+		return ""
+	return "Undiscovered Worlds was left out, because this copy of the game is missing " \
+		+ "some of its files. The main game is complete."
+
+
 # True when `dir` (user://, or a scratch folder) holds a mountable conversion.
 static func have_valid_data(dir: String, version := CONVERTER_VERSION) -> bool:
 	if not FileAccess.file_exists(dir.path_join(ZIP_NAME)):
@@ -124,7 +133,15 @@ static func check_game_dir(dir: String, exe_sha := EXE_SHA256,
 		out["error"] = "%s is missing from this folder." % EXE_NAME
 		return out
 	var got_exe := FileAccess.get_sha256(exe)
-	if got_exe != exe_sha and exe_tables_sha256(FileAccess.get_file_as_bytes(exe)) != tables_sha:
+	var blob := FileAccess.get_file_as_bytes(exe) if got_exe != exe_sha else PackedByteArray()
+	if got_exe != exe_sha and exe_is_packed(blob):
+		out["error"] = ("This is the European 1.01 version of the game. Its %s is stored "
+			+ "compressed, so Setup can't read it. Nothing is wrong with your game, and it is not "
+			+ "touched. If you also own the game on GOG, download the offline installer, don't run "
+			+ "it, and pick it with Browse for the GOG installer.") % EXE_NAME \
+			+ version_report(exe, got_exe)
+		return out
+	if got_exe != exe_sha and exe_tables_sha256(blob) != tables_sha:
 		out["error"] = ("This %s is not a version 1.02 file Setup recognises, so converting "
 			+ "it could give broken data. It may have been changed by a patch. You don't need "
 			+ "to reinstall the game: if you own it on GOG, download the offline installer, "
@@ -144,6 +161,22 @@ static func check_game_dir(dir: String, exe_sha := EXE_SHA256,
 	out["ok"] = true
 	out["uw"] = FileAccess.file_exists(dir.path_join("D3DPopTBUW.exe"))
 	return out
+
+
+# The official 1.01 patch's European, Italian and Russian programs are packed
+# (a section named .petite): their tables cannot be read from the file.
+static func exe_is_packed(blob: PackedByteArray) -> bool:
+	if blob.size() < 0x40 or blob.decode_u16(0) != 0x5a4d:            # MZ
+		return false
+	var pe := int(blob.decode_u32(0x3c))
+	if pe + 56 > blob.size() or blob.decode_u32(pe) != 0x4550:        # PE
+		return false
+	var first := pe + 24 + int(blob.decode_u16(pe + 20))
+	for i in range(int(blob.decode_u16(pe + 6))):
+		var s := first + 40 * i
+		if s + 40 <= blob.size() and blob.slice(s, s + 7).get_string_from_ascii() == ".petite":
+			return true
+	return false
 
 
 # The hash of EXE_REGIONS as the program loads them, "" when `blob` is not a

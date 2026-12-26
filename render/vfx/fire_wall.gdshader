@@ -11,7 +11,7 @@
 // Premultiplied: the light is added, the char covers.
 shader_type spatial;
 render_mode unshaded, blend_premul_alpha, depth_draw_never, cull_disabled, fog_disabled,
-	shadows_disabled;
+	shadows_disabled, world_vertex_coords;
 
 uniform mat4 to_local;                    // world -> the building's frame
 uniform float height = 2.0;               // the building's height, wu
@@ -28,7 +28,25 @@ uniform vec4 spots[8];                    // xyz building-local, w radius
 uniform bool use_cut = false;
 uniform sampler2D cut_tex : filter_nearest;
 
+// The terrain's curvature: the models bend by it per vertex (model.gdshader), so
+// a layer over them must bend the same way or the two surfaces cross and the
+// char flashes on and off as the camera turns.
+uniform float curve_k = 0.0;
+uniform vec2 curve_focus = vec2(0.0);
+uniform vec2 curve_right_w = vec2(1.0, 0.0);
+uniform vec2 curve_fwd_w = vec2(0.0, -1.0);
+uniform float curve_sinp = 0.0;
+uniform float curve_cosp = 1.0;
+const float LIFT = 0.012;                 // wu towards the camera, clear of rounding
+
 varying vec3 lp;
+
+float curve_drop(vec3 w) {
+	vec2 d = w.xz - curve_focus;
+	float xv = dot(d, curve_right_w);
+	float zv = curve_cosp * dot(d, curve_fwd_w) - curve_sinp * w.y;
+	return curve_k * (xv * xv + zv * zv);
+}
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -48,7 +66,12 @@ float fbm(vec2 p) {
 }
 
 void vertex() {
-	lp = (to_local * (MODEL_MATRIX * vec4(VERTEX, 1.0))).xyz;
+	lp = (to_local * vec4(VERTEX, 1.0)).xyz;
+	if (curve_k > 0.0) {
+		vec3 up_view = vec3(curve_sinp * curve_fwd_w.x, curve_cosp, curve_sinp * curve_fwd_w.y);
+		VERTEX -= (curve_drop(VERTEX) - curve_drop(MODEL_MATRIX[3].xyz)) * up_view;
+	}
+	VERTEX += normalize(CAMERA_POSITION_WORLD - VERTEX) * LIFT;
 }
 
 void fragment() {

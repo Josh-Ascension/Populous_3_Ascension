@@ -1,9 +1,11 @@
 extends Control
 #
-# OURS: two small controls in the bottom-right corner of the front end's main
-# menu's picture, clear of the menu itself.
+# OURS: small controls in the bottom-right corner, clear of the original's menus.
 #
+#   The front end's main menu:
 #     Faithful   Ascension      the edition being played is lit; click the other
+#   The in-game ESC menu, Faithful edition (`in_game`; ui/PauseMenu.gd. In
+#   Ascension the same entry is an item of that menu):
 #     Debug menu                the menu Ctrl+` opens
 #
 # The original has neither. They are an overlay beside the 640x480 frame's menu
@@ -20,11 +22,13 @@ const FONT_DIR := "res://gamedata/fe_fonts/"
 const FONT := 3
 const EDITIONS := ["faithful", "ascension"]
 const LABELS := ["Faithful", "Ascension", "Debug menu"]
+const DEBUG := 2
 const LIT := Color(1.0, 0.86, 0.42)
 const PAD := 6.0            # design px round the block
 const GAP := 14.0           # between the two edition names
 
 var edition := "faithful"
+var in_game := false        # the ESC menu's link instead of the edition switch
 var bottom := 24.0          # window px kept clear below, for the build id
 var _hover := -1
 var _boxes: Array = [Rect2(), Rect2(), Rect2()]
@@ -38,7 +42,7 @@ static func wanted(args: PackedStringArray) -> bool:
 # What a click on control `i` does while `current` is being played: the edition
 # to change to, "debug", or "" for nothing.
 static func answer(i: int, current: String) -> String:
-	if i == 2:
+	if i == DEBUG:
 		return "debug"
 	if i < 0 or i > 2 or EDITIONS[i] == current:
 		return ""
@@ -84,12 +88,13 @@ func _place() -> void:
 	var w: Array = LABELS.map(func(t): return f.measure(t).x * px)
 	var lh: float = f.line_height * px
 	var pad := PAD * px
-	size = Vector2(maxf(w[0] + GAP * px + w[1], w[2]) + pad * 2.0, lh * 2.2 + pad * 2.0)
+	size = Vector2((w[2] if in_game else w[0] + GAP * px + w[1]) + pad * 2.0, lh * 1.1 + pad * 2.0)
 	var corner := (vs + Vector2(640.0, 480.0) * s) * 0.5
 	position = (corner - size - Vector2(8.0 * s, maxf(bottom, 8.0 * s))).floor()
 	var right := size.x - pad
-	_boxes = [Rect2(right - w[1] - GAP * px - w[0], pad, w[0], lh),
-		Rect2(right - w[1], pad, w[1], lh), Rect2(right - w[2], pad + lh * 1.2, w[2], lh)]
+	_boxes = [Rect2(), Rect2(), Rect2(right - w[2], pad, w[2], lh)] if in_game else \
+		[Rect2(right - w[1] - GAP * px - w[0], pad, w[0], lh),
+		Rect2(right - w[1], pad, w[1], lh), Rect2()]
 	queue_redraw()
 
 
@@ -97,9 +102,9 @@ func _draw() -> void:
 	var f = BitmapFont.load_font(FONT_DIR, FONT, "fe")
 	if f == null:
 		return
-	var px: float = (_boxes[0] as Rect2).size.y / f.line_height
+	var px: float = (_boxes[DEBUG if in_game else 0] as Rect2).size.y / f.line_height
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.45))
-	for i in range(3):
+	for i in shown():
 		var on: bool = i < 2 and EDITIONS[i] == edition
 		var c := LIT if on else Color(1, 1, 1, 1.0 if i == _hover else 0.8)
 		var b: Rect2 = _boxes[i]
@@ -108,8 +113,12 @@ func _draw() -> void:
 			draw_rect(Rect2(b.position.x, b.end.y, b.size.x, maxf(1.0, px)), LIT)
 
 
+func shown() -> Array:
+	return [DEBUG] if in_game else [0, 1]
+
+
 func hit(p: Vector2) -> int:
-	for i in range(3):
+	for i in shown():
 		if (_boxes[i] as Rect2).grow(3.0).has_point(p):
 			return i
 	return -1

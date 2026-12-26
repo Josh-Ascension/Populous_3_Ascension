@@ -559,6 +559,8 @@ var _foot_turn_edge := false    # a game turn fell since the last stamp pass
 var dyn_light_img: Image
 var dyn_light_tex: ImageTexture
 var _light_turn_t := 0.0
+const LightEase = preload("res://render/LightEase.gd")
+var _light_ease = null             # OURS: Settings.fire_light "smooth"
 # One more turn is owed after the last light dies, so its patch gets undone.
 var _dyn_light_dirty := false
 # {slot, node} — a light follows its owner and is released when the owner goes.
@@ -3055,7 +3057,17 @@ func _tick_dyn_light(delta: float) -> void:
 	if dyn_lights == null or dyn_light_img == null or dyn_light_tex == null:
 		return
 	_light_turn_t += delta
+	var smooth: bool = settings != null and String(settings.fire_light) == "smooth"
+	if smooth != (_light_ease != null):
+		_light_ease = LightEase.new() if smooth else null
+		(terrain_mat as ShaderMaterial).set_shader_parameter("dyn_light_smooth", smooth)
+		GlobeMesh.update_light_image(world, dyn_light_img)
+		if smooth:
+			_light_ease.start(world.dyn_light, dyn_light_img)
+		dyn_light_tex.update(dyn_light_img)
 	if _light_turn_t < _water_turn_s():
+		if smooth and _light_ease.step(world.dyn_light, delta, dyn_light_img):
+			dyn_light_tex.update(dyn_light_img)
 		return
 	var turns := 0
 	while _light_turn_t >= _water_turn_s():
@@ -3072,12 +3084,19 @@ func _tick_dyn_light(delta: float) -> void:
 			_dyn_light_dirty = true
 	_dyn_light_owners = kept
 	if dyn_lights.live_count() == 0 and not _dyn_light_dirty:
+		if smooth and _light_ease.step(world.dyn_light, delta, dyn_light_img):
+			dyn_light_tex.update(dyn_light_img)
 		return
 	for _i in range(turns):
 		dyn_lights.turn(world, Vector2(focus_cell.x, focus_cell.y))
+	_dyn_light_dirty = dyn_lights.live_count() > 0
+	if smooth:
+		_light_ease.turned(world.dyn_light, dyn_lights.lights)
+		_light_ease.step(world.dyn_light, delta, dyn_light_img)
+		dyn_light_tex.update(dyn_light_img)
+		return
 	GlobeMesh.update_light_image(world, dyn_light_img)
 	dyn_light_tex.update(dyn_light_img)
-	_dyn_light_dirty = dyn_lights.live_count() > 0
 
 
 # THE INVENTED HUT ECONOMY, and it is now only a FALLBACK. An eight-second
@@ -6086,6 +6105,8 @@ func _tick_water_frame() -> void:
 func _rebuild_dyn_light() -> void:
 	if terrain_mat == null or not (terrain_mat is ShaderMaterial):
 		return
+	_light_ease = null
+	(terrain_mat as ShaderMaterial).set_shader_parameter("dyn_light_smooth", false)
 	dyn_light_img = GlobeMesh.light_image(world)
 	dyn_light_tex = TerrainMaterial.set_dyn_light(
 		terrain_mat as ShaderMaterial, dyn_light_img)
@@ -11993,6 +12014,7 @@ func _setup_units() -> void:
 	models = ModelLoader.new()
 	# The fire panels' blend space (Settings.fire_blend, render/FireBlend.gd).
 	models.fire_blend_gamma = settings.fire_blend != "linear"
+	models.panel_fire_hidden = PanelFires.SimFire.is_sim(str(settings.panel_fire_vfx))
 	models.panel_fire_flames = str(settings.panel_fire_vfx) == "flames"
 	# The model shade law (Settings.model_shade, docs/engine/decodes/model_shade_d3d.md).
 	models.shade_law = 0 if str(settings.model_shade) == "d3d" else 1
@@ -12890,8 +12912,11 @@ func _creature_mesh_for(tag: Array) -> Array:
 	var orig: ArrayMesh = models.mesh_with_morphs(base, tag[1], size, owner)
 	if settings == null or str(settings.get("creature_model")) != "meshy" \
 			or (tag.size() > 4 and String(tag[4]) == "original") \
-			or not AscensionModels.is_creature(base) \
-			or AscensionModels.CREATURES[base] != tag[1]:
+			or not AscensionModels.is_creature(base):
+		return [orig, 1.0]
+	if AscensionModels.CREATURES[base] != tag[1]:
+		# another shape list would mis-play the morphs, so the original stays
+		push_warning("creature %s: shapes %s are not the Ascension mesh's" % [base, str(tag[1])])
 		return [orig, 1.0]
 	var ws: float = models.world_size(base)
 	if ws <= 0.0:
@@ -16927,8 +16952,8 @@ func _prewarm_angel_flight(at: Vector3, av: String) -> void:
 	add_child(holder)
 	holder.global_position = at
 	var fx := {"holder": holder}
-	for pair in [[AOD_CRUISE_MODEL, AOD_CRUISE_FRAMES, "cruise"],
-			[AOD_DIVE_MODEL, AOD_DIVE_FRAMES, "dive"]]:
+	for pair in [[AOD_CRUISE_MODEL, AOD_CRUISE_FRAMES + AOD_TWEEN_FRAMES, "cruise"],
+			[AOD_DIVE_MODEL, AOD_DIVE_FRAMES + AOD_TWEEN_FRAMES, "dive"]]:
 		# The mesh the live angel will wear (Meshy or the original), as
 		# _dress_creature picks it.
 		var want: Array = _creature_mesh_for([pair[0], pair[1], models.world_size(pair[0]), 0])
@@ -28152,6 +28177,8 @@ func _tick_fire_vfx(delta: float) -> void:
 # blast_timer, and write neither.
 const BuildingFireVfx = preload("res://render/vfx/BuildingFireVfx.gd")
 const PersonFireVfx = preload("res://render/vfx/PersonFireVfx.gd")
+const PanelFires = preload("res://render/vfx/PanelFires.gd")
+var _panel_fires: Node = null      # the 3D fires standing on models
 var _bfire_vfx: Node3D = null
 var _pfire_vfx: Node3D = null
 
@@ -28190,7 +28217,14 @@ func _tick_burn_vfx(delta: float) -> void:
 			if warm != "original/original":
 				var cam_t := camera.global_transform
 				BuildingFireVfx.prewarm(self, cam_t.origin - cam_t.basis.z * 90.0,
-					warm.contains("blaze"))
+					warm.contains("blaze") or warm.contains("volume"))
+	if settings != null and models != null:
+		var pv := String(settings.panel_fire_vfx)
+		if _panel_fires == null and PanelFires.SimFire.is_sim(pv):
+			_panel_fires = PanelFires.new()
+			add_child(_panel_fires)
+		if _panel_fires != null:
+			_panel_fires.update(delta, self, pv)
 	if _bfire_vfx != null and not _bfire_vfx.is_idle():
 		_bfire_vfx.update(delta, self)
 	if _pfire_vfx != null and not _pfire_vfx.is_idle():
@@ -31068,6 +31102,7 @@ func _apply_look_live(changed: Array) -> void:
 		ascension_models.set_yard_look(str(settings.hut_yard))
 		_apply_model_swaps()
 	if "panel_fire_vfx" in changed and models != null:
+		models.panel_fire_hidden = PanelFires.SimFire.is_sim(str(settings.panel_fire_vfx))
 		models.set_panel_fire(str(settings.panel_fire_vfx) == "flames")
 	if "monument_model" in changed:
 		_apply_monument_swaps()

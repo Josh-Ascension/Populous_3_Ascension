@@ -292,6 +292,7 @@ func _init() -> void:
 	_run("test_volcano_flow_vfx")
 	_run("test_burn_vfx")
 	_run("test_panel_fire_vfx")
+	_run("test_sim_fire")
 	_run("test_air_vfx")
 	_run("test_spell_clouds")
 	_run("test_asc_smoke")
@@ -66116,7 +66117,7 @@ func test_pause_menu_ascension_entry() -> void:
 	pf.settings = sf
 	pf.open({"level_no": 1})
 	var tf: Array = texts.call(pf)
-	check(not tf.has("Ascension"), "Faithful ESC menu: no Ascension entry")
+	check(not tf.has("Ascension") and not tf.has("Debug menu"), "Faithful ESC menu: neither of our entries")
 	eq(pf._items.size(), 8, "Faithful ESC menu: the decoded eight items")
 	var base = PM.new()
 	base._doc = doc
@@ -66135,7 +66136,8 @@ func test_pause_menu_ascension_entry() -> void:
 	pa.settings = sa
 	pa.open({"level_no": 1})
 	var ta: Array = texts.call(pa)
-	eq(ta.size(), 9, "Ascension ESC menu: one extra item")
+	eq(ta.size(), 10, "Ascension ESC menu: two extra items")
+	eq(ta.find("Debug menu"), ta.find("Ascension") + 1, "...the Debug menu directly under Ascension")
 	eq(ta.count("Ascension"), 1, "...named Ascension")
 	eq(ta.find("Ascension"), ta.find("Options") + 1, "...directly under Options")
 	eq(ta.back(), "Back", "...Back still last")
@@ -66626,7 +66628,8 @@ func test_ascension_meshy_buildings() -> void:
 	check((dmg.get_child(0) as MeshInstance3D).mesh == m.ascension_models.meshy_stage_mesh("obj133", "meshy", "d", 2),
 		"a damage stage draws the Meshy temple's own damage stage (test_ascension_meshy_stages)")
 	m._show_damage_stage(dmg, "obj133", 4)
-	check((dmg.get_child(0) as MeshInstance3D).mesh == m.ascension_models.meshy_building_mesh("obj133", "meshy"),
+	check((dmg.get_child(0) as MeshInstance3D).mesh == m.ascension_models.meshy_building_mesh("obj133", "meshy",
+			ml.mesh_for("obj133", ml.world_size("obj133")), ml.fire_materials()),
 		"a repaired temple (stage 4) comes back as the Meshy temple")
 	m.buildings_root.free()
 	m.free()
@@ -68240,8 +68243,8 @@ func test_burn_vfx() -> void:
 	print("\n[burn vfx]")
 	var St = load("res://Settings.gd")
 	var LR = load("res://ui/LookRows.gd")
-	for spec in [["building_fire_vfx", "blaze", St.BUILDING_FIRE_VFX_CHOICES],
-			["person_fire_vfx", "blaze", St.PERSON_FIRE_VFX_CHOICES]]:
+	for spec in [["building_fire_vfx", "volume", St.BUILDING_FIRE_VFX_CHOICES],
+			["person_fire_vfx", "volume", St.PERSON_FIRE_VFX_CHOICES]]:
 		var key: String = spec[0]
 		var s1 = St.new()
 		eq(s1.get(key), spec[1], "%s: Ascension default" % key)
@@ -68262,7 +68265,7 @@ func test_burn_vfx() -> void:
 			eq(row["group"], "Effects", "...in the Effects group")
 			# Burning buildings' row is Faithful / Ascension (blaze) since 2026-11-21;
 			# "flames" stays a key value reachable by --gfx.
-			var want: Array = ["original", "blaze"] if key == "building_fire_vfx" else spec[2]
+			var want: Array = ["original", "volume"]
 			eq(row["choices"], want, "...offering the row's choices")
 	for sh in ["fire_tongue", "fire_wall"]:
 		check(FileAccess.file_exists("res://render/vfx/%s.gdshader" % sh), "shader %s exists" % sh)
@@ -68380,7 +68383,12 @@ func test_burn_vfx() -> void:
 	pv.call("update", 0.05, fake)
 	check(live_kids.call(pv) >= 3, "blaze builds the tongues, embers and smoke (%d)" % live_kids.call(pv))
 	eq(int(p["blast_timer"]), 20, "render only: the person's timer is untouched")
-	eq(St.PERSON_FIRE_VFX_CHOICES, ["original", "blaze"], "burning people: Faithful or Ascension only")
+	var fire_mm: MultiMesh = pv.get("_mmi").multimesh
+	eq(fire_mm.instance_count, int(pv.get("MAX_PEOPLE")), "the 3D fire: one body a person")
+	check(fire_mm.get_instance_custom_data(0).a > 0.9, "...burning at full strength")
+	st.person_fire_vfx = "blaze"
+	pv.call("update", 0.05, fake)
+	eq((pv.get("_mmi").multimesh as MultiMesh).instance_count, int(pv.get("MAX_PEOPLE")) * int(pv.get("TONGUES")), "the older look swaps in live")
 	var st2 = St.new()
 	st2._apply_gfx_kv("person_fire_vfx", "flames")
 	eq(String(st2.person_fire_vfx), "blaze", "a stored old 'flames' reads as blaze")
@@ -68401,6 +68409,72 @@ func test_burn_vfx() -> void:
 	broot.free()
 
 
+# Ascension's 3D fire (render/vfx/SimFire.gd, PanelFires.gd): the stored frames
+# load at the size their json says and a mesh's fire panels are grouped into one
+# fire each; a saved older Ascension fire reads as it; the ground's fire light
+# glides (render/LightEase.gd) and ends exactly where the sim's field is.
+func test_sim_fire() -> void:
+	print("\n[3D fire]")
+	var SF = load("res://render/vfx/SimFire.gd")
+	var PF = load("res://render/vfx/PanelFires.gd")
+	var St = load("res://Settings.gd")
+	var s = St.new()
+	check(SF.is_sim(s.building_fire_vfx) and SF.is_sim(s.panel_fire_vfx), "both fires are 3D in Ascension")
+	var cfg := ConfigFile.new()
+	cfg.set_value("look", "values", {"building_fire_vfx": "blaze", "panel_fire_vfx": "flames", "person_fire_vfx": "blaze"})
+	s.load_look(cfg)
+	eq([s.building_fire_vfx, s.panel_fire_vfx, s.person_fire_vfx], ["volume", "volume", "volume"], "a saved older fire reads as the 3D one")
+	check("fire_light" in St.look_keys(), "fire_light is a look key")
+	eq(s.fire_light, "smooth", "Ascension's ground light glides")
+	s.apply_preset("faithful")
+	eq([s.fire_light, s.building_fire_vfx, s.panel_fire_vfx], ["stepped", "original", "original"], "the faithful preset has the original's fires and light")
+	var LE = load("res://render/LightEase.gd").new()
+	var DL = load("res://sim/DynamicLights.gd").new()
+	var w := PopWorld.new()
+	DL.add_at_cell(w, 0, 0, 0, 3, 1)
+	var img := GlobeMesh.light_image(w)
+	LE.start(w.dyn_light, img)
+	DL.turn(w, null)
+	LE.turned(w.dyn_light, DL.lights)
+	var at := PopWorld.idx(127, 127)
+	LE.step(w.dyn_light, 0.05, img)
+	var first := int(img.get_pixel(127, 127).r8)
+	check(first > 0 and first < w.dyn_light[at] * 8, "one frame moves part of the way (%d of %d)" % [first, w.dyn_light[at] * 8])
+	for _k in range(80):
+		LE.step(w.dyn_light, 0.05, img)
+	eq(int(img.get_pixel(127, 127).r8), w.dyn_light[at] * 8, "...and it arrives at the sim's level")
+	w.dyn_light.fill(0)
+	for _k in range(80):
+		LE.step(w.dyn_light, 0.05, img)
+	eq(int(img.get_pixel(127, 127).r8), 0, "a dead fire's light fades out")
+	check(not LE.step(w.dyn_light, 0.05, img), "...and then costs nothing")
+	var i: Dictionary = SF.info()
+	var vol: ImageTexture3D = SF.volume_texture()
+	eq([vol.get_width(), vol.get_height(), vol.get_depth()],
+		[int(i["voxels"][0]) * int(i["cols"]), int(i["voxels"][1]) * int(i["rows"]), int(i["voxels"][2])],
+		"the 3D fire has every stored frame")
+	eq(int(i["cols"]) * int(i["rows"]), int(i["frames"]), "the frames fill their grid")
+	var m: ShaderMaterial = SF.material()
+	check(m.shader.code.contains("fire_sim.gdshaderinc"), "its shader loads")
+	eq(m.get_shader_parameter("frames"), float(i["frames"]), "...and knows its frame count")
+	# Two crossed panels are one fire; panels standing apart are two.
+	var mat := StandardMaterial3D.new()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for x in [0.0, 3.0]:
+		for ax in [Vector3(0.2, 0, 0), Vector3(0, 0, 0.2)]:
+			var o := Vector3(x, 1.0, 0.0)
+			for p in [o - ax, o + ax, o + ax + Vector3.UP, o - ax, o + ax + Vector3.UP, o - ax + Vector3.UP]:
+				st.add_vertex(p)
+	st.set_material(mat)
+	var mesh := st.commit()
+	var fires: Array = PF._fires_of(mesh, [mat])
+	eq(fires.size(), 2, "two bowls, two fires")
+	var feet: Array = fires.map(func(f): return (f[0] as Vector3).snapped(Vector3.ONE * 0.01))
+	check(feet.has(Vector3(0, 1, 0)) and feet.has(Vector3(3, 1, 0)), "...each standing where its panels cross")
+	eq(PF._fires_of(mesh, []).size(), 0, "a mesh with no fire panels gets none")
+
+
 # THE FIRE PANELS' ASCENSION LOOK (Settings.panel_fire_vfx, render/
 # model_fire_flames.gdshader): "original" under the faithful preset / Faithful
 # look, "flames" in Ascension, an Effects row; the look is a SHADER SWAP on the
@@ -68413,13 +68487,13 @@ func test_panel_fire_vfx() -> void:
 	var ModelLoader = load("res://render/ModelLoader.gd")
 	var key := "panel_fire_vfx"
 	var s1 = St.new()
-	eq(s1.get(key), "flames", "Ascension default is flames")
+	eq(s1.get(key), "volume", "Ascension default is the 3D fire")
 	eq((St.PANEL_FIRE_VFX_CHOICES as Array)[0], "original", "the first choice is original")
 	check(key in St.look_keys(), "it is a look key")
 	s1.apply_preset("faithful")
 	eq(s1.get(key), "original", "the faithful preset draws the original")
 	s1.set_look("ascension")
-	eq(s1.get(key), "flames", "flipping back restores the Ascension value")
+	eq(s1.get(key), "volume", "flipping back restores the Ascension value")
 	s1.set_look("faithful")
 	eq(s1.get(key), "original", "the live toggle flips it again")
 	for v in St.PANEL_FIRE_VFX_CHOICES:
@@ -68429,7 +68503,7 @@ func test_panel_fire_vfx() -> void:
 	check(not row.is_empty(), "an Options row exists")
 	if not row.is_empty():
 		eq(row["group"], "Effects", "...in the Effects group")
-		eq(row["choices"], St.PANEL_FIRE_VFX_CHOICES, "...offering every choice the key accepts")
+		eq(row["choices"], ["original", "volume"], "...offering Faithful and Ascension")
 	check(FileAccess.file_exists("res://render/model_fire_flames.gdshader"), "the flame shader exists")
 	var src := FileAccess.get_file_as_string("res://Main.gd")
 	check(src.contains("models.set_panel_fire(") and src.contains("models.panel_fire_flames ="),
@@ -72715,7 +72789,12 @@ func _check_meshy_tribe_set(building: String, file: String, shared: String, own:
 		var arr: Array = mesh.surface_get_arrays(0)
 		var tris: int = (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
 		check(tris > 5000 and tris <= 12500, "%s: triangle budget (%d)" % [model, tris])
-		var a := mesh.get_aabb()
+		# the size it was FITTED to, hidden yard floor included (a floor scrap across the
+		# gate was the front edge of two warrior huts, tools/split_hut_yard.py LOOSE)
+		var look: String = AM.yard_look
+		AM.yard_look = "floor"
+		var a: AABB = am.meshy_building_mesh(model, "meshy").get_aabb()
+		AM.yard_look = look
 		check(absf(a.position.y) < 0.02 and a.end.y > 0.5, "%s: stands on y = 0 (height %.2f)" % [model, a.end.y])
 		check(absf(a.position.z + depth) < 0.03 and absf(a.end.z - depth) < 0.03,
 			"%s: spans its original's depth +-%.3f (z %.2f..%.2f)" % [model, depth, a.position.z, a.end.z])
@@ -74767,6 +74846,22 @@ func test_ascension_model_anchors() -> void:
 		fmi.mesh = fm
 		check(MA.point(fmi, "popup") != null, "%s: the torch mesh keeps its anchors" % model)
 		fmi.free()
+	# the temples: the original's four wall torches, each at its own height, outside
+	# our walls and no more than the measured slide round them (temples())
+	for t in range(4):
+		var model := "obj%03d" % (133 + t)
+		var orig: ArrayMesh = ml.mesh_for(model, ml.world_size(model))
+		var fm: ArrayMesh = am.meshy_building_mesh(model, "meshy", orig, ml.fire_materials())
+		check(fm.get_surface_count() > am.meshy_building_mesh(model, "meshy").get_surface_count(),
+			"%s: the Meshy temple gains the original's fire surfaces" % model)
+		var flames: Array = MA.flames_of(AM.meshy_building_glb("temple_tribes"), model)
+		eq(flames.size(), 4, "%s: four wall torches" % model)
+		for fl in flames:
+			var f: Vector3 = fl[0]
+			var w: Vector3 = fl[1]
+			var turn := absf(rad_to_deg(Vector2(f.x, f.z).angle_to(Vector2(w.x, w.z))))
+			check(absf(w.y - f.y) < 0.001 and turn < 20.5 and Vector2(w.x, w.z).length() < 2.1,
+				"%s: a torch keeps its height and side (turned %.0f, %.2f out)" % [model, turn, Vector2(w.x, w.z).length()])
 
 
 # THE DWELLINGS' WALL CREST (Settings.hut_crest, tools/blender/stamp_hut_crests.py):

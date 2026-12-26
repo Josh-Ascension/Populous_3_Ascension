@@ -5,6 +5,8 @@ extends Node3D
 #             building's), which go where he goes - thrown through the air,
 #             running, falling - with a trail of embers streaming off him and
 #             a trail of dark smoke behind him.
+#   "volume"  the same with one small 3D simulated fire on him (SimFire.gd) in
+#             place of the tongues. Ascension's since beta 10.
 # "original" draws nothing here: Main drops the decoded puff sprite runs.
 #
 # THE ORIGINAL'S MECHANISM, read not changed. There is no burning state: a
@@ -28,9 +30,11 @@ extends Node3D
 # each frame. Nothing runs while nobody burns (is_idle()).
 
 const FireKit = preload("res://render/vfx/FireKit.gd")
+const SimFire = preload("res://render/vfx/SimFire.gd")
 
 const ORIGINAL := "original"
 const BLAZE := "blaze"
+const BODY_FIRE := 1.35              # wu: the 3D flame's height on a person
 
 const PUFF_FLAME_ABOVE := 8          # People.PUFF_FLAME_ABOVE
 const TONGUES := 5                   # per person
@@ -126,7 +130,15 @@ func update(delta: float, main) -> void:
 			axis = (axis + Vector3.UP * 0.4).normalized()
 		var flame := clampf(float(timer - PUFF_FLAME_ABOVE) / 4.0, 0.0, 1.0) * float(e["fade"])
 		var s := float(e["seed"])
-		if flame > 0.01:
+		if flame > 0.01 and SimFire.is_sim(variant):
+			var hh := BODY_FIRE * (0.7 + 0.3 * flame)
+			var right := axis.cross(Vector3(sin(s), 0.0, cos(s))).normalized()
+			mm.set_instance_transform(shown, Transform3D(Basis(right * hh * SimFire.WIDE * 0.8,
+				axis * hh * SimFire.TALL, right.cross(axis) * hh * SimFire.WIDE * 0.8), at))
+			mm.set_instance_custom_data(shown, Color(s, 0.0, 0.0, flame))
+			shown += 1
+			emb_pts.append(at + Vector3(0, BODY * 0.8, 0))
+		elif flame > 0.01:
 			for k in range(TONGUES):
 				if shown >= mm.instance_count:
 					break
@@ -188,18 +200,26 @@ func _points(ps: GPUParticles3D) -> Array:
 
 
 func _build() -> void:
-	_mat = FireKit.material("fire_tongue")
+	var sim := SimFire.is_sim(variant)
+	_mat = SimFire.material() if sim else FireKit.material("fire_tongue")
 	_mat.set_shader_parameter("climb", 2.0)
 	_mat.set_shader_parameter("intensity", 1.0)
 	_mat.set_shader_parameter("hdr", 1.7)
-	_mat.set_shader_parameter("wind", Vector2.ZERO)
+	if sim:
+		_mat.set_shader_parameter("density", 34.0)
+		_mat.set_shader_parameter("heat", 1.15)
+		_mat.set_shader_parameter("steps", 20)
+		_mat.set_shader_parameter("soft", 0.08)
+		_mat.set_shader_parameter("upright", 0.25)    # a thrown man's flames still sweep back
+	else:
+		_mat.set_shader_parameter("wind", Vector2.ZERO)
 	var q := QuadMesh.new()
 	q.size = Vector2.ONE
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
-	mm.mesh = q
-	mm.instance_count = MAX_PEOPLE * TONGUES
+	mm.mesh = SimFire.mesh() if sim else q
+	mm.instance_count = MAX_PEOPLE * (1 if sim else TONGUES)
 	_shown_last = mm.instance_count
 	_mmi = MultiMeshInstance3D.new()
 	_mmi.multimesh = mm

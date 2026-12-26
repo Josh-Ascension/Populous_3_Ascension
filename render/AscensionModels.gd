@@ -163,10 +163,14 @@ const MONUMENT_VARIANT_FALLBACK := {"meshy_door": "meshy"}
 # after the original keyframes, so Main's MorphAnimator plays them with the
 # original's steps). Base -> its keyframes, as Main builds the originals
 # (Main.AOD_CRUISE_* / AOD_DIVE_*; the eagle, docs/engine/decodes/creatures.md
-# 4.3). tools/blender/fit_meshy_creatures.py rigs, animates and bakes them.
+# 4.3), the angel's two loops followed by its three pose-change shapes
+# (Main.AOD_TWEEN_FRAMES). tools/blender/fit_meshy_creatures.py rigs, animates
+# and bakes them.
 const CREATURES := {
-	"obj107": ["obj108", "obj109", "obj110", "obj111", "obj112", "obj113"],   # AoD cruise
-	"obj100": ["obj101", "obj102", "obj103", "obj104", "obj105", "obj106"],   # AoD dive
+	"obj107": ["obj108", "obj109", "obj110", "obj111", "obj112", "obj113",
+		"obj114", "obj115", "obj116"],   # AoD cruise
+	"obj100": ["obj101", "obj102", "obj103", "obj104", "obj105", "obj106",
+		"obj114", "obj115", "obj116"],   # AoD dive
 	"obj007": ["obj008", "obj009", "obj010", "obj011"],                       # the eagle
 }
 const CREATURE_VARIANTS := {

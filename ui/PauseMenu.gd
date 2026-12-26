@@ -84,6 +84,7 @@ const OM = preload("res://ui/OptionsModel.gd")
 const ExeRules = preload("res://sim/ExeRules.gd")   # which exe's full-menu table
 const MenuFocus = preload("res://ui/MenuFocus.gd")  # menu +0x10 kept between openings
 const MenuStyle = preload("res://ui/MenuStyle.gd")    # fonts, palette, glyph scale, slider art
+const TitleExtras = preload("res://ui/TitleExtras.gd")  # OURS: the Faithful corner link
 const ModelViewer = preload("res://ui/ModelViewer.gd")  # OURS: the Ascension page's Viewer tab
 
 const MENUS_PATH := "res://gamedata/menus.json"
@@ -108,6 +109,7 @@ const OPTIONS_MENU := 13
 # OURS, Ascension edition only: the Ascension settings page (OM.ASC_MENU), an
 # entry under Options in menu 16. Not an engine menu; its index is ours.
 const ASC_MENU := OM.ASC_MENU
+const DEBUG_ITEM := "ours_debug"          # OURS: the "Debug menu" item's callback
 const FE_ART_DIR := "res://gamedata/fe_art/"
 # lang00 string ids, as the item records carry them.
 const STR_CONTINUE := 303
@@ -210,6 +212,7 @@ var _last_press_ms := -1000000         # [0x59d160]: the last left press (double
 # its tab shows. `viewer_source` is Main's: () -> {"models", "asc"}.
 var viewer_source := Callable()
 var _viewer = null
+var _link = null                       # OURS: the Faithful ESC menu's corner "Debug menu"
 var _bar_grab_dy := -1.0               # OURS: the list scrollbar's thumb is held this far (design units) below its top
 
 
@@ -235,6 +238,26 @@ func _ensure_options() -> void:
 	if not options.has_data():
 		options.load_data(_doc)
 	options.live = true                   # in a level: setters act at once
+
+
+# OURS: the Debug menu from the in-game ESC menu. Ascension has it as an item;
+# the Faithful menu gains nothing, so there it is a link in the screen's corner.
+func _open_debug() -> void:
+	if debug_menu != null and not debug_menu.visible:
+		debug_menu.toggle()
+
+
+func _sync_link() -> void:
+	var on: bool = _menu == PAUSE_MENU and options != null and not options.is_ascension() \
+		and debug_menu != null and not debug_menu.visible \
+		and TitleExtras.wanted(LaunchArgs.user_args())
+	if on and _link == null:
+		_link = TitleExtras.new()
+		_link.in_game = true
+		_link.debug_asked.connect(_open_debug)
+		add_child(_link)
+	if _link != null:
+		_link.visible = on
 
 
 static func load_menus() -> Dictionary:
@@ -634,6 +657,13 @@ func _build_items(idx: int) -> Array:
 				asc["submenu"] = ASC_MENU
 				asc["id"] = -1
 				out.append(asc)
+				var dbg := _item_from(r)
+				dbg["text"] = "Debug menu"
+				dbg["type"] = 5
+				dbg["submenu"] = -1
+				dbg["callback"] = DEBUG_ITEM
+				dbg["id"] = -1
+				out.append(dbg)
 		var n := 0
 		for it2 in out:
 			if String(it2.get("callback", "")) == "0x004c3970" and int(it2["type"]) == 5 \
@@ -954,6 +984,9 @@ func _input(event: InputEvent) -> void:
 			debug_menu.toggle()
 			get_viewport().set_input_as_handled()
 		return
+	if _link != null and _link.visible and event is InputEventMouse \
+			and (_link as Control).get_global_rect().has_point(event.position):
+		return                             # OURS: the corner link takes its own clicks
 	if _viewer != null:
 		# OURS: the model viewer's own widgets take the mouse over it; its keys
 		# (arrows, + / -, Space, 1..4, Page Up / Down) turn the models.
@@ -1288,6 +1321,9 @@ func _activate(i: int, action := 1) -> void:
 		_list_pick(0)
 		return
 	match String(it.get("callback", "")):
+		DEBUG_ITEM:
+			_open_debug()
+			return
 		CB_LOAD:
 			_load_selected()
 			return
@@ -1351,6 +1387,7 @@ func _drag(i: int) -> void:
 func _process(delta: float) -> void:
 	if not is_open():
 		return
+	_sync_link()
 	if _editing:
 		var now := Time.get_ticks_msec()
 		if now > _blink_ms + LIST_BLINK_MS:     # 0x45bfd3: `jbe`, strictly more

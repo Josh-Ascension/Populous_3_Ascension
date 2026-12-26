@@ -327,21 +327,25 @@ var volcano_vfx := "flow"
 # embers, and heat light on the walls and ground (on a person: tongues on the
 # body and a trail of embers). "blaze" adds a smoke column and charring that
 # spreads over the building (on a person: a smoke trail).
-const BUILDING_FIRE_VFX_CHOICES := ["original", "flames", "blaze"]
-var building_fire_vfx := "blaze"
-# Burning people: Faithful or Ascension ("blaze": tongues, embers, smoke trail).
+# "volume": the blaze's smoke and charring with a real simulated fire, drawn in
+# 3D (render/vfx/SimFire.gd, docs/ascension/fire.md); Ascension's since beta 10.
+const BUILDING_FIRE_VFX_CHOICES := ["original", "flames", "blaze", "volume"]
+var building_fire_vfx := "volume"
+# Burning people: Faithful or Ascension (flames on the body, embers, smoke trail).
 # The old "flames" choice (blaze without the smoke) was dropped 2026-12-06 and
 # a stored "flames" now reads as "blaze".
-const PERSON_FIRE_VFX_CHOICES := ["original", "blaze"]
-var person_fire_vfx := "blaze"
+# "volume" is the same with the 3D fire on him (2026-12-26); a stored "blaze" reads as it.
+const PERSON_FIRE_VFX_CHOICES := ["original", "blaze", "volume"]
+var person_fire_vfx := "volume"
 # THE ORIGINAL'S FIRE PANELS (OURS; render/model_fire_flames.gdshader). The
 # Vault of Knowledge's bowls and crown, the temples, the firewarrior huts, the
 # Guard Post's pit: PolyDrawMode 0x20 faces on ANIBL block 92. "original" is
 # the decoded 32x32 pixel-art frames; "flames" draws a real fire on the SAME
 # faces, shaped by the same frame (so it is lit exactly when, and where, the
 # original is) but smooth, noise-driven and coloured like a burning building.
-const PANEL_FIRE_VFX_CHOICES := ["original", "flames"]
-var panel_fire_vfx := "flames"
+# "volume" stands a small simulated 3D fire at each instead (PanelFires.gd).
+const PANEL_FIRE_VFX_CHOICES := ["original", "flames", "volume"]
+var panel_fire_vfx := "volume"
 # The Tornado's look (OURS, render/TornadoVfx.gd). Draw only: the column's 16
 # segment points, their widths and tints, the foot's path and every person or
 # piece it carries are the sim's. "original" is the decoded ring sprites.
@@ -584,6 +588,11 @@ var carry_bundle := "meshy"
 #                  clip turn for turn with the sprite (bow to arms up in two
 #                  turns). Draw only.
 var pray_motion := "calm"
+#   fire_light     "smooth": the light fires and blasts throw on the ground
+#                  (sim/DynamicLights.gd) glides between the levels the original
+#                  rolls each game turn; "stepped" jumps to each, as it does.
+#                  Draw only.
+var fire_light := "smooth"
 #   smooth_text    "on": the original's lettering redrawn at 3-4 times its size,
 #                  same shapes, widths and colours (ui/SmoothFont.gd), so text is
 #                  sharp in a modern window. "off" is the original's pixels.
@@ -1873,7 +1882,7 @@ const LOOK_FAITHFUL := {
 	"ground_contact": "off", "ground_shade": "engine", "ground_material": "original",
 	"vfx_lights": "off", "camera_impulse": "off", "spell_flash": "rect",
 	"ground_scars": "off", "lightning_afterimage": "off", "spell_peak": "off",
-	"firestorm_detail": "off", "refract_ring": "off", "vfx_kit": "off", "cast_lightning": "off", "stride_sync": "off", "carry_bundle": "simple", "pray_motion": "turn", "smooth_text": "off", "one_sun": "off", "sky_depth": "off", "sea_light": "off", "wind": "off", "unit_pop": "off",
+	"firestorm_detail": "off", "refract_ring": "off", "vfx_kit": "off", "cast_lightning": "off", "stride_sync": "off", "carry_bundle": "simple", "pray_motion": "turn", "fire_light": "stepped", "smooth_text": "off", "one_sun": "off", "sky_depth": "off", "sea_light": "off", "wind": "off", "unit_pop": "off",
 	"ssao": false, "render_cap": "off", "draw_cap": 40, "flyby_smooth": false,
 }
 # The Ascension solar system's sub-looks: key -> choices, Ascension's first.
@@ -2169,7 +2178,7 @@ func load_look(cfg: ConfigFile) -> void:
 			if k == "hut_crest" or k == "ground_detail" or k == "footprint_grid" \
 					or k == "stride_sync" or k == "terrain_scale" \
 					or k == "terrain_detail" or k == "sky_art" or k == "sky_lens" \
-					or k == "hurricane_clouds" or k == "smoke_blend" or k == "pray_motion" or k == "smooth_text" \
+					or k == "hurricane_clouds" or k == "smoke_blend" or k == "pray_motion" or k == "smooth_text" or k == "fire_light" \
 					or k == "panel_count_scale" or k == "one_sun" or k == "sky_depth" or k == "sea_light" or k == "wind" or k == "unit_pop":
 				continue   # no longer player choices (2026-11-18): Meshy panels; High
 			if k == "guardpost_model" and not (vals[k] in GUARDPOST_ROW):
@@ -2191,10 +2200,10 @@ func load_look(cfg: ConfigFile) -> void:
 			if k == "model_shade" and vals[k] == "poptb":
 				model_shade = "ascension"
 				continue
-			# Burning buildings is Faithful / Ascension (the blaze) since 2026-11-21;
-			# a saved "flames" reads as the blaze. `--gfx building_fire_vfx=flames` still works.
-			if k == "building_fire_vfx" and vals[k] == "flames":
-				building_fire_vfx = "blaze"
+			# The fire rows are Faithful / Ascension (the 3D fire) since 2026-12-26; a
+			# saved older Ascension fire reads as it. `--gfx` still reaches the old ones.
+			if k in ["building_fire_vfx", "person_fire_vfx", "panel_fire_vfx"] and vals[k] in ["flames", "blaze"]:
+				set(k, "volume")
 				continue
 			# Impact flash (spell_peak) is no longer a choice: always on for the
 			# Ascension spells it touches (Meteor, Sacrifice). --gfx still reaches it.
@@ -2226,8 +2235,9 @@ func load_look(cfg: ConfigFile) -> void:
 		snap["ground_shade"] = "haze"
 	if typeof(snap) == TYPE_DICTIONARY and snap.get("model_shade", "") == "poptb":
 		snap["model_shade"] = "ascension"
-	if typeof(snap) == TYPE_DICTIONARY and snap.get("building_fire_vfx", "") == "flames":
-		snap["building_fire_vfx"] = "blaze"
+	for fk in ["building_fire_vfx", "person_fire_vfx", "panel_fire_vfx"]:
+		if typeof(snap) == TYPE_DICTIONARY and snap.get(fk, "") in ["flames", "blaze"]:
+			snap[fk] = "volume"
 	if typeof(snap) == TYPE_DICTIONARY and snap.has("spell_peak"):
 		snap["spell_peak"] = "on"
 	for fixed in ["sky_art", "sky_lens", "hurricane_clouds", "smoke_blend"]:
@@ -2353,6 +2363,7 @@ func _apply_gfx_kv(k: String, v: String) -> void:
 		"sky_depth": sky_depth = v if v == "volume" else "on" if v in ["on", "1", "true"] else "off"
 		"smooth_text": smooth_text = "on" if v in ["on", "1", "true"] else "off"
 		"pray_motion": pray_motion = "turn" if v in ["turn", "off", "0", "false"] else "calm"
+		"fire_light": fire_light = "stepped" if v in ["stepped", "off", "0", "false"] else "smooth"
 		"vfx_kit": vfx_kit = "on" if v in ["on", "1", "true"] else "off"
 		"fire_blend": fire_blend = v
 		"insects": insects = v if v in ["block", "moth"] else "block"

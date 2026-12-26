@@ -705,7 +705,7 @@ func _add_build_label() -> void:
 	add_child(l)
 
 
-# OURS: the edition switch and the Debug menu link (ui/TitleExtras.gd), an overlay
+# OURS: the edition switch (ui/TitleExtras.gd), an overlay
 # in the corner of the main menu. No faithful menu gains an item.
 func _add_extras() -> void:
 	if settings == null or not TitleExtras.wanted(LaunchArgs.user_args()):
@@ -714,9 +714,6 @@ func _add_extras() -> void:
 	_extras.edition = String(settings.edition)
 	_extras.visible = false
 	_extras.edition_picked.connect(func(ed: String) -> void: edition_picked.emit(ed))
-	_extras.debug_asked.connect(func() -> void:
-		if debug_menu != null and not debug_menu.visible:
-			debug_menu.toggle())
 	add_child(_extras)
 
 
@@ -1125,7 +1122,7 @@ func _build_items(idx: int) -> Array:
 			if rows.has(k):
 				it["fy"] = rows[k]
 			out.append(it)
-	if idx == 0:
+	if idx == 0 and uw_have_data():               # a copy without it keeps Coming Soon
 		return with_uw_entry(out, uw_title())     # OURS, see UW_CALLBACK
 	return out
 

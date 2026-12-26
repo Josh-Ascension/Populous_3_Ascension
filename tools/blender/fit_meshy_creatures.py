@@ -165,6 +165,10 @@ ANGEL = {
     "tribe_tile": 170,              # the scales: tile 170 + owner (162 + owner on 20 faces)
     "nodes": [("obj107", ["obj108", "obj109", "obj110", "obj111", "obj112", "obj113"], "obj110"),
               ("obj100", ["obj101", "obj102", "obj103", "obj104", "obj105", "obj106"], "obj102")],
+    # THE POSE CHANGE between the two bodies (Main.AOD_TWEEN_FRAMES, models 76..78):
+    # shapes of both nodes after their loops, posed alike in both (one wing
+    # reference, no sway), so the change of body mid-tween does not show
+    "tweens": ["obj114", "obj115", "obj116"], "tween_ref": ("obj107", "obj110"),
     # which keyframe the BASE pose equals (obj107 == obj109 vertex for vertex), for the sway phase
     "base_phase": {"obj107": 1, "obj100": None},
     "orig": {
@@ -677,7 +681,8 @@ def tribe_info(spec, alb):
 def build(spec, wd, scale=None):
     """scale None: a measuring pass - rig at unit scale, pose the reference
     keyframe, and return the uniform scale; else build and export at it"""
-    docs = {base: morph_doc(base, frames, wd) for base, frames, _ in spec["nodes"]}
+    tweens = spec.get("tweens", [])
+    docs = {base: morph_doc(base, frames + tweens, wd) for base, frames, _ in spec["nodes"]}
     ob = import_meshy(spec["src"])
     src_img = base_color_image(ob)
     co = get_co(ob.data)
@@ -717,10 +722,14 @@ def build(spec, wd, scale=None):
         doc = docs[base]
         Lref = orig_points(spec, doc["frames"][ref])
         poses = [(base, doc["verts"], spec["base_phase"].get(base))] + \
-                [(fr, doc["frames"][fr], k) for k, fr in enumerate(frames)]
+                [(fr, doc["frames"][fr], k) for k, fr in enumerate(frames)] + \
+                [(fr, doc["frames"][fr], None) for fr in tweens]
         baked = {}
         for name, P, k in poses:
             LO = orig_points(spec, P)
+            if name in tweens:
+                tb, tf = spec["tween_ref"]
+                Lref = orig_points(spec, docs[tb]["frames"][tf])
             bones = pose_bones(spec, rest, LO, Lref, k, len(frames))
             apply_pose(spec, rig, rest, bones, act_frame)
             act_frame += 1
@@ -738,7 +747,7 @@ def build(spec, wd, scale=None):
         bpy.context.scene.collection.objects.link(no)
         set_co(me, to_bl(baked[base]))
         no.shape_key_add(name="Basis")
-        for fr in frames:
+        for fr in frames + tweens:
             sk = no.shape_key_add(name=fr)
             sk.data.foreach_set("co", to_bl(baked[fr]).ravel())
             sk.value = 0.0

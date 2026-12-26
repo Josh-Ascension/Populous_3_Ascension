@@ -22,17 +22,17 @@
  },
  "banks": {
   "6": {
-   "clip": "stand",
+   "clip": "idle7",
    "anim": "S_ANIM_BRAVE_STAND",
-   "cycles": 8,
+   "cycles": 17,
    "variety": [
     {
      "clip": "idle3",
      "cycles": 20
     },
     {
-     "clip": "idle7",
-     "cycles": 17
+     "clip": "stand",
+     "cycles": 8
     },
     {
      "clip": "stretch_arms",
@@ -292,6 +292,13 @@
    "clip": "look",
    "beat": "look",
    "_doc": "the look-round beat (sim/Idle.gd sub 6 -> 7: heading snap, then 4..31 turns): the look clip runs once over the sim's own timer, the body keeping its heading"
+  },
+  {
+   "bank": 12,
+   "flag": "cgt_pose",
+   "clip": "cheer",
+   "phase": 0.4167,
+   "_doc": "a person who cannot reach his target (state 0x21) is held on frame 1 of the JUMP row, both arms raised: the cheer's top pose, feet on the ground"
   },
   {
    "bank": 11,

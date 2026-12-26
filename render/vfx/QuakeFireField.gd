@@ -10,21 +10,22 @@ extends RefCounted
 # this sits ON TOP of it:
 #   * heat_tex + alt_tex -> quake_burn.gdshader, one fixed grid mesh: an additive
 #     ember glow with bright veins over exactly the burning cells;
-#   * a MultiMesh of fire_tongue flames (the building-fire look), a fixed pool,
-#     up to TONGUES_PER_CELL per burning cell, sized by the cell's heat, rewritten
-#     once a turn (and re-seated when the camera frame moves). No node per cell.
+#   * a MultiMesh of 3D fires (SimFire.gd, the building-fire look), a fixed pool,
+#     TONGUES_PER_CELL per burning cell, sized by the cell's heat, rewritten once
+#     a turn (and re-seated when the camera frame moves). No node per cell.
 # Flames and glow therefore appear and die exactly where and when the sim burns.
 
 const GlobeMesh = preload("res://render/GlobeMesh.gd")
 const PopWorld = preload("res://sim/World.gd")
 const FireKit = preload("res://render/vfx/FireKit.gd")
+const SimFire = preload("res://render/vfx/SimFire.gd")
 
 const BURN_FIRE := 128            # the burn byte's fire half
 const BURN_FULL := 196            # the strip's first byte: a full-size flame
 const BOX := 14                   # region half-size, cells
 const SUB := 2
-const POOL := 288                 # flame instances
-const TONGUES_PER_CELL := 3
+const POOL := 128                 # flame instances
+const TONGUES_PER_CELL := 1
 const LIFT := 0.05
 
 var cx := 0
@@ -33,6 +34,7 @@ var n := 2 * BOX + 2
 var heat := PackedFloat32Array()   # this turn's heat per region corner, 0..1
 var hot_cells := 0
 var mat: ShaderMaterial = null
+var fire_mat: ShaderMaterial = null
 var mi: MeshInstance3D = null
 var mm: MultiMesh = null
 var mmi: MultiMeshInstance3D = null
@@ -44,19 +46,6 @@ var _tongues: Array = []           # [fx, fy, seed, heat, size]
 var _origin := Vector2(INF, INF)
 var _world: PopWorld = null
 var prewarm := false
-
-
-# The flame shader is fire_tongue with its clock made the engine's TIME, so the
-# flames animate per drawn frame with nothing pushed from the CPU.
-static func tongue_material() -> ShaderMaterial:
-	var sh := Shader.new()
-	sh.code = FileAccess.get_file_as_string(FireKit.DIR + "fire_tongue.gdshader") \
-			.replace("uniform float time_s = 0.0;", "#define time_s TIME")
-	var m := ShaderMaterial.new()
-	m.shader = sh
-	m.set_shader_parameter("climb", 2.0)
-	m.set_shader_parameter("intensity", 1.0)
-	return m
 
 
 static func heat_of(burn: int) -> float:
@@ -96,14 +85,16 @@ func _init(parent: Node3D, fx: int, fy: int, at := Vector3.INF) -> void:
 	mm = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
-	var q := QuadMesh.new()
-	q.size = Vector2.ONE
-	mm.mesh = q
+	mm.mesh = SimFire.mesh()
 	mm.instance_count = POOL
 	mm.visible_instance_count = 0
 	mmi = MultiMeshInstance3D.new()
 	mmi.multimesh = mm
-	mmi.material_override = tongue_material()
+	fire_mat = SimFire.material()
+	fire_mat.set_shader_parameter("density", 20.0)
+	fire_mat.set_shader_parameter("steps", 20)
+	fire_mat.set_shader_parameter("soft", 0.05)      # it stands ON the ground
+	mmi.material_override = fire_mat
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mmi.extra_cull_margin = 6.0
 	mmi.visible = false
@@ -191,18 +182,20 @@ func seat() -> void:
 		var p := GlobeMesh.cell_pos_f(_world, float(t[0]), float(t[1])) + Vector3.UP * 0.02
 		var hh := float(t[3])
 		var sz := float(t[4])
-		var width := (0.75 + 0.35 * hh) * sz
-		var height := (0.30 + 0.75 * hh) * sz
-		mm.set_instance_transform(q, Transform3D(Basis(Vector3(width, 0, 0), Vector3(0, height, 0),
-				Vector3(0, 0, 1)), p))
+		var height := (0.45 + 0.75 * hh) * sz
+		var width := (0.75 + 0.45 * hh) * sz * SimFire.WIDE
+		mm.set_instance_transform(q, Transform3D(Basis(Vector3.UP, float(t[2])) \
+				* Basis.from_scale(Vector3(width, height * SimFire.TALL, width)), p))
 		mm.set_instance_custom_data(q, Color(float(t[2]), 0.0, 0.0, clampf(0.35 + hh, 0.0, 1.0)))
 
 
 func set_frame(terrain_mat: Material, glow := 1.0, fade := 1.0) -> void:
-	if prewarm:
+	if prewarm or fire_mat == null:
 		return
 	if terrain_mat != null:
 		FireKit.copy_curve(terrain_mat, mat)
+	fire_mat.set_shader_parameter("time_s", fmod(Time.get_ticks_msec() * 0.001, 600.0))
+	fire_mat.set_shader_parameter("intensity", fade)
 	mat.set_shader_parameter("glow", glow)
 	mat.set_shader_parameter("fade", fade)
 	seat()

@@ -20,13 +20,16 @@ bit differs between libms (dec4_d3d_body_depth).
 
 The sample is the PINNED cases (the ones that drifted) plus others in an order
 that rotates by the day, until POP_ORACLE_DRIFT_BUDGET seconds (default 25)
-are spent; a failure names the case, so it can be rerun alone. It needs the
+are spent. The clock is only read between cases and a few take many minutes, so
+a sampled case is stopped after CASE_CAP seconds, named as skipped, and left to
+--all. A failure names the case, so it can be rerun alone. It needs the
 extracted game (oldgamefiles/extracted/D3DPopTB.exe); without it, it SKIPs,
 like every other oracle step on a clone without the game.
 """
 import contextlib
 import datetime
 import io
+import multiprocessing
 import os
 import random
 import sys
@@ -40,6 +43,8 @@ COMMITTED = os.path.join(ROOT, 'gamedata', 'oracle')
 PINNED = ('dock_test', 'flatten_sparkles', 'route_probe', 'r1_effect_lut',
           'dec4_d3d_body_depth')
 
+CASE_CAP = 30
+
 
 def regenerate(oc, names, out):
     """Run oracle_cases.main over `names` into `out`; return {name: error}."""
@@ -51,6 +56,25 @@ def regenerate(oc, names, out):
         except Exception as e:          # a case that dies is drift too
             errs[n] = repr(e)
     return errs
+
+
+def _child(oc, n, out, q):
+    q.put(regenerate(oc, [n], out))
+
+
+def regenerate_capped(oc, n, out, cap=None):
+    """regenerate() for one case in a process of its own, or None when it was
+    still running after `cap` seconds."""
+    ctx = multiprocessing.get_context('fork')
+    q = ctx.Queue()
+    p = ctx.Process(target=_child, args=(oc, n, out, q))
+    p.start()
+    p.join(CASE_CAP if cap is None else cap)
+    if p.is_alive():
+        p.kill()
+        p.join()
+        return None
+    return q.get(timeout=5) if p.exitcode == 0 else {n: 'exit code %s' % p.exitcode}
 
 
 def compare(names, out):
@@ -85,13 +109,19 @@ def main(argv):
         rest = [n for n in every if n not in PINNED]
         random.Random(datetime.date.today().toordinal()).shuffle(rest)
         names = list(PINNED) + rest
-    done, bad = [], []
+    done, bad, slow = [], [], []
     t0 = time.time()
     with tempfile.TemporaryDirectory() as out:
         for n in names:
             if done and n not in PINNED and time.time() - t0 > budget:
                 break
-            errs = regenerate(oc, [n], out)
+            if n in PINNED or budget == float('inf'):
+                errs = regenerate(oc, [n], out)
+            else:
+                errs = regenerate_capped(oc, n, out)
+                if errs is None:
+                    slow.append(n)
+                    continue
             done.append(n)
             bad += [(k, 'generator raised ' + v) for k, v in errs.items()]
             if not errs:
@@ -102,6 +132,8 @@ def main(argv):
     print('test_oracle_drift: %d of %d fixtures regenerated in %.0f s, %d drifted'
           % (len(done), len(every), time.time() - t0, len(bad)))
     print('  checked: ' + ' '.join(done))
+    if slow:
+        print('  over %d s, NOT checked here (run them by name): %s' % (CASE_CAP, ' '.join(slow)))
     return 1 if bad else 0
 
 

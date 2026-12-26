@@ -1158,8 +1158,13 @@ def main(argv):
     uw_exe = os.path.join(root, 'D3DPopTBUW.exe')
     full_levels_uw, full_outside_uw = [], False
     if os.path.exists(uw_exe):
-        full_levels_uw, full_outside_uw = parse_full_menu_levels_uw(
-            Image32.from_pe(open(uw_exe, 'rb').read()))
+        try:
+            full_levels_uw, full_outside_uw = parse_full_menu_levels_uw(
+                Image32.from_pe(open(uw_exe, 'rb').read()))
+        except Exception as e:
+            # The base menus do not need it; the Undiscovered Worlds front end
+            # step reads the same program and is the one that reports it.
+            print('  D3DPopTBUW.exe is not the one this reads (%s) — UW pause table left empty' % e)
     else:
         print('  no D3DPopTBUW.exe under %s — UW pause table left empty' % root)
     ig_by_font, ig_files = parse_ingame_fonts(img, len(fonts))

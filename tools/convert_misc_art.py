@@ -179,7 +179,9 @@ def main(game, out):
     for name in D3D_TEXTURES:
         p = _find(game, "data/d3d/%s.png" % name)
         if not p:
-            sys.exit("ERROR: data/d3d/%s.png not found under %s" % (name, game))
+            # A patched copy can lack these; the game draws without them.
+            print("skip d3d/%s.png: not in this copy" % name)
+            continue
         hdr = png_header(p)
         if hdr is None:
             sys.exit("ERROR: %s is not a plain 8-bit PNG" % p)
@@ -195,7 +197,7 @@ def main(game, out):
         json.dump(meta, f, indent=1, sort_keys=True)
         f.write("\n")
     print("misc: loadlog2.png, rolling_demo.json (%d entries), %d d3d textures"
-          % (len(entries), len(D3D_TEXTURES)))
+          % (len(entries), sum(k.startswith("d3d/") for k in meta)))
 
 
 if __name__ == "__main__":

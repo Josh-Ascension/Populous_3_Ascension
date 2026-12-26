@@ -664,6 +664,10 @@ def main():
     print("fonts: %d banks in %s" % (len(fonts), font_dir))
 
     # --- The title screen -------------------------------------------------------
+    # A patched copy can lack it; the front end draws its own backgrounds.
+    if not all(os.path.isfile(os.path.join(data, f)) for f in ("BACKPIC.DAT", "BACKPAL.DAT")):
+        print("skip menu_bg.png: no BACKPIC.DAT / BACKPAL.DAT in this copy")
+        return 0
     pic = open(os.path.join(data, "BACKPIC.DAT"), "rb").read()
     bpal = load_palette(os.path.join(data, "BACKPAL.DAT"))
     W, H = 640, 480

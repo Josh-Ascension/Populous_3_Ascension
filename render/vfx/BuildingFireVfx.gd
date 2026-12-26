@@ -65,6 +65,15 @@ var _terrain_mat: Material = null
 var _world: PopWorld = null
 
 
+const SimFire = preload("res://render/vfx/SimFire.gd")
+const SIM_BODIES := 6             # simulated fires on one building's walls
+
+
+# The Blaze's course (calmer fire, smoke, charring): the 3D fire shares it.
+func blazing() -> bool:
+	return variant == BLAZE or SimFire.is_sim(variant)
+
+
 func is_idle() -> bool:
 	return _burns.is_empty()
 
@@ -148,7 +157,7 @@ func _tick_burn(b: Dictionary, delta: float) -> void:
 		climb = 2.0                     # rubble: every ground tongue burns
 	b["climb"] = climb
 	var charv := 0.0
-	if variant == BLAZE:
+	if blazing():
 		charv = clampf(turns / CHAR_TURNS, 0.0, 0.85)
 		if n == 0:
 			charv *= 1.0 - clampf(float(b["dead_t"]) / LINGER_S, 0.0, 1.0)
@@ -187,6 +196,7 @@ func _seat(b: Dictionary, building, key) -> void:
 	rng.seed = int(b["seed"]) * 7919 + (1 if building == null else 0)
 	var anchors: Array = []          # [pos, height fraction, size]
 	var height := float(b["height"])
+	b["faces"] = PackedVector3Array()
 	if building != null:
 		var faces := PackedVector3Array()
 		for c in (building as Node3D).get_children():
@@ -197,7 +207,9 @@ func _seat(b: Dictionary, building, key) -> void:
 				for i in range(fs.size()):
 					fs[i] = xf * fs[i]
 				faces.append_array(fs)
-		anchors = _surface_anchors(faces, rng, b["spots_local"], variant == BLAZE)
+		if SimFire.is_sim(variant):
+			b["faces"] = faces
+		anchors = _surface_anchors(faces, rng, b["spots_local"], blazing())
 		var top := 0.0
 		var rad := 0.6
 		for a in anchors:
@@ -210,10 +222,10 @@ func _seat(b: Dictionary, building, key) -> void:
 			a[1] = clampf((a[0] as Vector3).y / height, 0.0, 1.0)
 	b["height"] = height
 	# The decoded fire points always carry the biggest tongues, from the start.
-	var tsz := clampf(height * 0.5, 0.6, 1.8) * (BLAZE_SIZE if variant == BLAZE else 1.0)
+	var tsz := clampf(height * 0.5, 0.6, 1.8) * (BLAZE_SIZE if blazing() else 1.0)
 	for s in b["spots_local"]:
 		var base: Vector3 = s
-		var per := (1 if variant == BLAZE else 2) if building != null else RUBBLE_PER_POINT
+		var per := (1 if blazing() else 2) if building != null else RUBBLE_PER_POINT
 		for k in range(per):
 			var off := Vector3(rng.randf_range(-0.35, 0.35), 0.0, rng.randf_range(-0.35, 0.35))
 			# Over the rubble the fire is low: a bed of flames, not a building's.
@@ -309,10 +321,11 @@ func _build(b: Dictionary) -> void:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
-	mm.mesh = _quad
+	mm.mesh = SimFire.mesh() if SimFire.is_sim(variant) else _quad
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
-	var mat := _tongue_mat.duplicate() as ShaderMaterial
+	var mat := SimFire.material() if SimFire.is_sim(variant) \
+		else _tongue_mat.duplicate() as ShaderMaterial
 	mat.set_shader_parameter("time_s", _time)
 	mmi.material_override = mat
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -321,7 +334,7 @@ func _build(b: Dictionary) -> void:
 	holder.add_child(mmi)
 	b["mmi"] = mmi
 	b["tmat"] = mat
-	mat.set_shader_parameter("calm", 1.0 if variant == BLAZE else 0.0)
+	mat.set_shader_parameter("calm", 1.0 if blazing() else 0.0)
 	# Embers lifting off the whole building.
 	var emb := FireKit.particles(holder, 40, 1.5,
 			FireKit.ember_pm(0.6, 0.5, 1.5, 25.0, -0.3, Color(1.0, 0.72, 0.32)), 0.06, "dot",
@@ -346,13 +359,58 @@ func _build(b: Dictionary) -> void:
 		b["gcentre"] = g
 	# The wall overlay (light; char under "blaze").
 	var wm := FireKit.material("fire_wall")
+	wm.render_priority = -1             # under the flames, whichever is nearer
 	b["wmat"] = wm
-	if variant == BLAZE:
+	if blazing():
 		var sk := FireKit.billow(holder, BLAZE_SMOKE, 5.0,
 				FireKit.smoke_pm(Vector3(0.45, 0.15, 0.45), 1.25, 12.0,
 					BLAZE_SMOKE_COLOUR, Vector3(0.3, 0.08, -0.18)), 1.6, 0.3)
 		b["smoke"] = sk
 		b["smat"] = (sk.draw_pass_1 as QuadMesh).material
+
+
+# A few big fires that run together instead of many small tongues: one the size
+# of the building itself, rising through its roof, a ring of smaller ones round
+# its walls and a low one at every decoded fire point. The BODY is found from the
+# mesh's high points, so a yard's fence does not count as the building.
+static func _sim_bodies(faces: PackedVector3Array, spots: Array, height: float,
+		rng: RandomNumberGenerator) -> Array:
+	var out: Array = []
+	var pts: Array = []
+	var top := 0.0
+	for i in range(0, faces.size(), maxi(1, faces.size() / 1500)):
+		pts.append(faces[i])
+		top = maxf(top, faces[i].y)
+	var high := pts.filter(func(p): return p.y > top * 0.45)
+	if top > 0.2 and not high.is_empty():
+		var c := Vector3.ZERO
+		for p in high:
+			c += p
+		c /= float(high.size())
+		var ds: Array = high.map(func(p): return Vector2(p.x - c.x, p.z - c.z).length())
+		ds.sort()
+		var r := maxf(0.3, float(ds[int(ds.size() * 0.85)]))
+		# [foot, height fraction it lights at, flame height, width factor]
+		var h := top * 1.05
+		out.append([Vector3(c.x, top * 0.66, c.z), 0.6, h, clampf(r * 1.9 / h, 0.7, 2.2)])
+		# The rest stand ON the building: the high points furthest from the fires
+		# already there, so they spread over the roof and the upper walls.
+		var body := high.filter(func(p): return Vector2(p.x - c.x, p.z - c.z).length() <= r * 1.1)
+		for k in range(SIM_BODIES - 1):
+			var best := c
+			var far := -1.0
+			for p in body:
+				var near := 1e9
+				for o in out:
+					near = minf(near, (p as Vector3).distance_to(o[0]))
+				if near > far:
+					far = near
+					best = p
+			out.append([best - Vector3(0, top * 0.06, 0), clampf(best.y / top, 0.0, 1.0) * 0.8,
+				top * rng.randf_range(0.38, 0.65), rng.randf_range(0.8, 1.15)])
+	for s in spots:
+		out.append([s, 0.0, height * (0.38 if top > 0.2 else 0.3) * rng.randf_range(0.8, 1.2), 1.3])
+	return out
 
 
 func _fill_multimesh(b: Dictionary, rng: RandomNumberGenerator) -> void:
@@ -361,11 +419,14 @@ func _fill_multimesh(b: Dictionary, rng: RandomNumberGenerator) -> void:
 		return
 	var anchors: Array = b["anchors"]
 	var mm := mmi.multimesh
-	mm.instance_count = anchors.size()
-	for i in range(anchors.size()):
+	if not SimFire.is_sim(variant):
+		mm.instance_count = anchors.size()
+	else:
+		SimFire.fill(mm, _sim_bodies(b["faces"], b["spots_local"], float(b["height"]), rng), rng)
+	for i in range(0 if SimFire.is_sim(variant) else anchors.size()):
 		var a: Array = anchors[i]
 		var sz := float(a[2])
-		var xf := Transform3D(Basis.from_scale(Vector3(sz * 0.85, sz * (0.8 if variant == BLAZE else 1.0), 1.0)), a[0])
+		var xf := Transform3D(Basis.from_scale(Vector3(sz * 0.85, sz * (0.8 if blazing() else 1.0), 1.0)), a[0])
 		mm.set_instance_transform(i, xf)
 		mm.set_instance_custom_data(i, Color(rng.randf() * 40.0, float(a[1]), 0.0,
 			rng.randf_range(0.7, 1.0)))
@@ -447,7 +508,7 @@ func _drive(b: Dictionary, building, inten: float, climb: float, charv: float) -
 		gmi.visible = holder.visible
 		FireKit.copy_curve(_terrain_mat, gm)
 		gm.set_shader_parameter("time_s", _time)
-		gm.set_shader_parameter("intensity", inten * (0.6 if variant == BLAZE else 1.15))
+		gm.set_shader_parameter("intensity", inten * (0.36 if SimFire.is_sim(variant) else 0.6 if blazing() else 1.15))
 		var g: Vector2 = b["gcentre"]
 		var spots: Array = []
 		for f in b["flames"]:
@@ -465,6 +526,7 @@ func _drive(b: Dictionary, building, inten: float, climb: float, charv: float) -
 				(c as MeshInstance3D).material_overlay = wm
 		if holder.is_inside_tree():
 			wm.set_shader_parameter("to_local", holder.global_transform.affine_inverse())
+		FireKit.copy_curve(_terrain_mat, wm)
 		wm.set_shader_parameter("height", float(b["height"]))
 		wm.set_shader_parameter("intensity", inten)
 		wm.set_shader_parameter("climb", minf(climb, 1.0))
@@ -531,6 +593,15 @@ static func prewarm(parent: Node3D, at: Vector3, with_smoke: bool) -> void:
 	mmi.multimesh = mm
 	mmi.material_override = FireKit.material("fire_tongue")
 	node.add_child(mmi)
+	var vm := MultiMesh.new()
+	vm.transform_format = MultiMesh.TRANSFORM_3D
+	vm.use_custom_data = true
+	vm.mesh = SimFire.mesh()
+	SimFire.fill(vm, [[Vector3.ZERO, 0.0, 0.01, 1.0]], RandomNumberGenerator.new())
+	var vmi := MultiMeshInstance3D.new()
+	vmi.multimesh = vm
+	vmi.material_override = SimFire.material()
+	node.add_child(vmi)
 	var wall := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = Vector3.ONE * 0.01

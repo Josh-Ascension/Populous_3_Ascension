@@ -446,6 +446,10 @@ func _bench_cycle(spec: String) -> void:
 				_bench_set(scene, k, base[k])
 			for k in v[1]:
 				_bench_set(scene, k, v[1][k])
+			# POP_CYCLE_FORCE draws without running _process, where a look that is
+			# swapped by its own node (the fires) takes the new key up.
+			for _i in range(3):
+				await get_tree().process_frame
 			for _i in range(6):
 				await _cycle_frame()
 			var ts: Array[float] = []

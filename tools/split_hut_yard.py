@@ -66,6 +66,40 @@ DECK_ON_GROUND = {"balloonhut_tribes": [0]}
 SLIP_X = 0.42
 SLIP_Z = {"boathut_tribes": [0.05, -0.28, -0.30, 0.40]}
 
+# LOOSE PIECES OF FLOOR the height rule misses: scraps that tilt or stand a little
+# proud of the slab, so with the floor hidden they were left behind as sheets, thin
+# poles and hairlines lying in the yard (docs/ascension/README.md "Loose pieces in
+# the yards"). Per set and tribe, polygons in the (x, z) plan, door side at -z: a
+# triangle whose centre is inside one and whose highest vertex is below LOOSE_Y is
+# floor, at any slope. Read off a plan of each model, clear of fences and walls; the
+# same polygons serve the construction and damage stages, which share the frame.
+LOOSE_Y = 0.25
+
+
+def _box(x0, z0, x1, z1):
+    return [(x0, z0), (x1, z0), (x1, z1), (x0, z1)]
+
+
+LOOSE = {
+    "warriorhut_tribes": {
+        1: [[(-0.56, 0.08), (-0.45, 0.12), (0.47, -1.13), (0.37, -1.18)],
+            _box(-0.40, -1.52, 0.38, -1.20)],
+        3: [_box(-0.30, -1.52, 0.46, -1.36)]},
+    "firewarriorhut_tribes": {
+        1: [_box(-0.45, -1.62, 0.45, -1.52)],
+        2: [_box(-0.48, -1.82, 0.48, -1.74)],
+        3: [_box(-0.42, -1.76, 0.33, -1.36), _box(0.60, -1.32, 0.80, -1.08),
+            _box(-1.32, 0.00, -0.92, 0.68), _box(-0.90, 0.48, -0.53, 0.86),
+            _box(0.42, 0.50, 0.93, 1.12), _box(0.90, 0.26, 1.20, 0.68),
+            _box(-0.16, 0.99, 0.40, 1.34)]},
+    "dwelling1_large_tribes": {
+        0: [_box(-0.32, -1.40, 0.36, -1.22), _box(-0.36, -1.22, -0.18, -0.58)]},
+    "dwelling3_large_tribes": {
+        2: [_box(-0.50, -1.29, 0.52, -0.58)]},
+    "dwelling3_small_tribes": {
+        3: [_box(0.80, 0.08, 1.12, 0.66), _box(0.00, -1.46, 0.32, -1.18)]},
+}
+
 DWELLINGS = ["dwelling%d_%s_tribes" % (d, s) for d in (1, 2, 3) for s in ("small", "medium", "large")]
 # the other fenced buildings that stand in a stamped yard
 BUILDINGS = ["warriorhut_tribes", "firewarriorhut_tribes", "spyhut_tribes", "temple_tribes"]
@@ -141,6 +175,20 @@ def classify(P, ix):
     np.add.at(area, band[sel], ar[sel] / 2)
     sheet = (area >= SHEET_AREA)[band] & (ymax < LOW_Y)
     return flat & ((ymax < YARD_Y) | sheet)
+
+
+def loose_floor(P, ix, set_name, tribe):
+    """Boolean per triangle: a loose piece of floor listed in LOOSE."""
+    T = P[ix]
+    x, z = T[:, :, 0].mean(1), T[:, :, 2].mean(1)
+    out = np.zeros(len(ix), bool)
+    for poly in LOOSE.get(set_name, {}).get(tribe, []):
+        odd = np.zeros(len(ix), bool)
+        for (ax, az), (bx, bz) in zip(poly, poly[1:] + poly[:1]):
+            if az != bz:
+                odd ^= ((az > z) != (bz > z)) & (x < (bx - ax) * (z - az) / (bz - az) + ax)
+        out |= odd
+    return out & (T[:, :, 1].max(1) < LOOSE_Y)
 
 
 def sheet_floor(P, ix, set_name, tribe):
@@ -229,10 +277,11 @@ def split_glb(path, apply, revert=False, set_name=""):
                 nm = mats[mi]["name"]
                 P = accessor(j, b, attrs["POSITION"])
                 if nm.endswith("_tribe") and not revert:
+                    tribe = int(re.search(r"_t(\d)_tribe$", nm).group(1))
                     if set_name in SHEET_SETS:
-                        fl = sheet_floor(P, ix, set_name, int(re.search(r"_t(\d)_tribe$", nm).group(1)))
+                        fl = sheet_floor(P, ix, set_name, tribe)
                     else:
-                        fl = classify(P, ix)
+                        fl = classify(P, ix) | loose_floor(P, ix, set_name, tribe)
                 else:
                     fl = np.zeros(len(ix), bool)
                 sel = ix[fl] if kind == "yard" else ix[~fl]

@@ -1109,10 +1109,7 @@ static func update_light_image(w: PopWorld, img: Image) -> void:
 	if img == null or w.dyn_light.size() != PopWorld.CELLS:
 		return
 	var n: int = PopWorld.SIZE
-	for y in range(n):
-		var row := y * n
-		for x in range(n):
-			img.set_pixel(x, y, Color8(w.dyn_light[row + x], 0, 0, 255))
+	img.set_data(n, n, false, Image.FORMAT_R8, w.dyn_light)
 
 
 # Repaint only the cells an edit could have moved. A full field is 16,384 cells

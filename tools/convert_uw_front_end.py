@@ -429,6 +429,29 @@ def record_diff(base, uw):
     return out
 
 
+def usable_art(fe_dir, uw_backgrounds, uw_logo, base_backgrounds, base_logo):
+    """(backgrounds, logo row, replaced names): the UW title art, with the base
+    game's in place of whatever this copy lacks. Some players' copies hold the
+    expansion's program and levels but not its feMD* pictures (the community
+    1.6 data folder ships none); only the title's look depends on them, so they
+    must not stop the conversion. A GOG or Steam copy has them all."""
+    have = lambda x: cm.find_case_insensitive(fe_dir, x) is not None
+    replaced = []
+    bgs = []
+    for n, row in enumerate(uw_backgrounds):
+        base = base_backgrounds[n] if n < len(base_backgrounds) else row
+        if not have(row[0]) and row[0] != base[0] and all(have(x) for x in base):
+            replaced.append(row[0])
+            row = base
+        bgs.append(row)
+    # The logo and its shadow are one drawing: replaced together or not at all.
+    logo = uw_logo
+    if not all(have(x) for x in uw_logo):
+        replaced += [x for x in uw_logo if not have(x)]
+        logo = base_logo
+    return bgs, logo, replaced
+
+
 def write_art(root, out_dir, backgrounds, logo_row):
     fe_dir = os.path.join(root, 'data', 'fenew')
     art_dir = os.path.join(out_dir, 'uw_fe_art')
@@ -533,7 +556,17 @@ def main(argv):
         'banks': banks,
     }
     _expect(uw, 0x004ff55a, b'\xa1\xfc\x0f\xaa\x00', "the list title's 'None' load")
-    fe['art'] = write_art(root, out, bgs, logos[0])
+    art_bgs, art_logo, replaced = usable_art(
+        os.path.join(root, 'data', 'fenew'), bgs, logos[0],
+        cm._name_table(base, cm.FE_BACKGROUND_TABLE_VA, 16, 4),
+        cm._name_table(base, cm.FE_LOGO_TABLE_VA, 8, 2)[0])
+    if replaced:
+        print('uw front end: this copy lacks %s; the base title art is used instead'
+              % ', '.join(replaced))
+    if art_logo != logos[0]:
+        # The second TM follows the UW logo's own "Undiscovered Worlds" line.
+        fe['logo'].pop('tm_second', None)
+    fe['art'] = write_art(root, out, art_bgs, art_logo)
     rows = fe['single_level']['list']
     if [r['number'] for r in rows] != list(range(1, 13)):
         raise ValueError('single level list numbers %s' % [r['number'] for r in rows])

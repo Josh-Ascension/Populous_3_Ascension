@@ -81,8 +81,10 @@ func run(t) -> void:
 		return
 	var MainScript = load("res://Main.gd")
 	# --- the tables agree with Main's own chains and steps
-	t.eq(AM.CREATURES["obj107"], MainScript.AOD_CRUISE_FRAMES, "obj107's keyframes are Main's cruise chain")
-	t.eq(AM.CREATURES["obj100"], MainScript.AOD_DIVE_FRAMES, "obj100's keyframes are Main's dive chain")
+	t.eq(AM.CREATURES["obj107"], MainScript.AOD_CRUISE_FRAMES + MainScript.AOD_TWEEN_FRAMES,
+		"obj107's shapes are Main's cruise chain, then its pose-change models")
+	t.eq(AM.CREATURES["obj100"], MainScript.AOD_DIVE_FRAMES + MainScript.AOD_TWEEN_FRAMES,
+		"obj100's shapes are Main's dive chain, then its pose-change models")
 	t.eq(MainScript.CREATURE_STEPS["obj107"], MainScript.AOD_MORPH_STEPS, "the harness beats the cruise on Main's steps")
 	t.eq(MainScript.CREATURE_STEPS["obj007"], [2, 2, 2, 7], "the eagle on morph0's 2,2,2,7 (models.md)")
 	t.check(MainScript.AOD_CRUISE_MODEL == "obj107" and MainScript.AOD_DIVE_MODEL == "obj100",
@@ -192,6 +194,30 @@ func run(t) -> void:
 			row = r
 	t.eq(String(row.get("group", "")), "Models", "a 'Flying creatures' row in the Models group")
 	t.eq(row.get("choices", []), ["meshy", "original"], "...choosing Ascension (Meshy) or Original")
+
+	# --- a summoned angel, built by the game's own code, wears the Meshy bodies
+	# (it once asked for nine shapes of a six-shape mesh and stayed original)
+	var pm = MainScript.new()
+	pm.settings = St.new()
+	pm.settings.creature_model = "meshy"
+	pm.models = ml
+	pm._angel_body_new({"id": 7, "p": {"owner": 2, "x": 0, "y": 0}, "pos": Vector3.ZERO})
+	var worn: Dictionary = pm._angel_fx.get(7, {})
+	for part in [["cruise", "obj107"], ["dive", "obj100"]]:
+		var body: MeshInstance3D = worn.get(part[0], null)
+		t.check(body != null and pm.ascension_models != null
+			and body.mesh == pm.ascension_models.cached_creature(part[1], 2),
+			"a summoned angel's %s body is the Meshy one, in its owner's colours" % part[0])
+	# the pose change is one pose in both bodies, so swapping them does not jump
+	for k in range(6, 9):
+		var a: PackedVector3Array = _pose(pm.ascension_models.cached_creature("obj107", 2), k)
+		var b: PackedVector3Array = _pose(pm.ascension_models.cached_creature("obj100", 2), k)
+		var off := b[0] - a[0]
+		var worst := 0.0
+		for i in range(a.size()):
+			worst = maxf(worst, (b[i] - a[i] - off).length())
+		t.check(a.size() == b.size() and worst < 0.02, "pose-change shape %d: same in both bodies (%.4f)" % [k, worst])
+	pm.free()
 
 	# --- the live swap, through Main's own code, in place
 	var m = MainScript.new()

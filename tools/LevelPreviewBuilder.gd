@@ -127,7 +127,7 @@ func build(root: Node3D, level, look := "ascension", show_buildings := true,
 
 	models = ModelLoader.new()
 	models.fire_blend_gamma = settings.fire_blend != "linear"
-	models.panel_fire_flames = str(settings.panel_fire_vfx) == "flames"
+	models.panel_fire_flames = str(settings.panel_fire_vfx) != "original"
 	models.shade_law = 0 if str(settings.model_shade) == "d3d" else 1
 	models.load_models()
 	models.set_tex_point(int(settings.filtering) == 0)

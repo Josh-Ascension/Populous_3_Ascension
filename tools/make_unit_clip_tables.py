@@ -58,12 +58,24 @@ COMMON = {
 }
 # the STAND bank: the base clip plus the Ascension-only idle variety (UnitModels.variety_on),
 # and the look-round beat of the sim's standing person (sim/Idle.gd sub 6/7)
-STAND_VARIETY = [{"clip": "idle3", "cycles": 20}, {"clip": "idle7", "cycles": 17},
+# The base is `idle7`: weight on one hip, breathing, facing the way he stands, as the original's
+# standing sprite does. Meshy's `stand` (Idle) swings the torso round to show his side and back
+# every four seconds, so it is one of the occasional clips instead.
+STAND_BASE = {"clip": "idle7", "cycles": 17}
+STAND_VARIETY = [{"clip": "idle3", "cycles": 20}, {"clip": "stand", "cycles": 8},
                  {"clip": "stretch_arms", "cycles": 18}, {"clip": "stretch_neck", "cycles": 6}]
 LOOK = {"bank": 6, "stand_sub": [6, 7], "clip": "look", "beat": "look",
         "_doc": "the look-round beat (sim/Idle.gd sub 6 -> 7: heading snap, then 4..31 turns): the look clip runs once over the sim's own timer, the body keeping its heading"}
 PUSH_OUT = {"bank": 11, "dict": "batk", "field": "a8", "value": 37, "clip": "push_out", "cycles": 16,
             "_doc": "pulling the occupants out of a building (BuildingAttack A8_PULL = 0x25) plays the WORK bank on the attacker; the Mixamo push replaces the hammer for that step only"}
+
+# CAN'T GET THERE (person state 0x21, sim/CantGetThere.gd): the original holds frame 1 of the JUMP
+# row, a man standing with both arms in the air, until he is given another order. The jump CLIP at
+# that point is a man off the ground with his arms down, so the model hung in mid-air. The Meshy
+# cheer's top pose (its row 5 of 12, both fists up, feet planted) is held instead. Main sets
+# `cgt_pose` on the person for as long as he is in the state.
+CANT_REACH = {"bank": 12, "flag": "cgt_pose", "clip": "cheer", "phase": round(5 / 12, 4),
+              "_doc": "a person who cannot reach his target (state 0x21) is held on frame 1 of the JUMP row, both arms raised: the cheer's top pose, feet on the ground"}
 
 # the KNOCK: a fighter the duel or melee shoves (sim `fthrown`, Combat._knock) is flown by the
 # person physics for ~5 turns while the engine draws ONE frame of PUSHED for the first two and
@@ -130,7 +142,8 @@ def drop_fallback(j, banks):
 
 
 def strip_owned(j):
-    j["overrides"] = [o for o in j.get("overrides", []) if not (o.get("beat") or o.get("dict") or o.get("over"))]
+    j["overrides"] = [o for o in j.get("overrides", []) if not (o.get("beat") or o.get("dict") or o.get("over")
+                                                                or o.get("flag") == "cgt_pose")]
 
 
 def person_unit(unit):
@@ -158,6 +171,7 @@ def person_unit(unit):
         banks[b] = e
     # bank 6 gets the variety
     s6 = dict(j["banks"]["6"])
+    s6.update(STAND_BASE)
     s6["variety"] = STAND_VARIETY
     s6["variety_odds"] = 0.4
     banks["6"] = s6
@@ -166,8 +180,9 @@ def person_unit(unit):
     strip_owned(j)
     j["overrides"].insert(0, dict(KNOCK))
     j["overrides"].insert(1, dict(LOOK))
+    j["overrides"].insert(2, dict(CANT_REACH))
     if spec.get("push_out"):
-        j["overrides"].insert(2, dict(PUSH_OUT))
+        j["overrides"].insert(3, dict(PUSH_OUT))
     drop_fallback(j, set(banks))
     j["sprite_fallback"]["_doc"] = "banks left on the sprite: no clip for them"
     save(unit, j)

@@ -137,6 +137,7 @@ const S_SPF := 17                  # ... the _stamp of the last frame this ran (
 const S_SPROW := 18                # ... the clip (first VAT row) it ran on (a change resets it)
 const S_APH := 19                  # audit only: the phase drawn last frame
 const S_CALM_T0 := 20              # calm pray: model clock when the bow between gestures began; NAN = not bowing
+const S_DUR := 21                  # how many turns the sprite's current frame lasts (see step_age)
 var _stamp := 0
 # STRIDE SYNC (OURS, look key `stride_sync`, Main sets `stride_on` each frame). A
 # locomotion clip normally takes its phase from the SPRITE's frame clock, so its
@@ -1103,15 +1104,19 @@ static func clip_phase(e: Dictionary, loop: bool, f: int, n: int, loops: int,
 #    frozen stands exactly on it;
 #  - the share never passes 1, so a late step holds the pose on the next
 #    frame's key until the sprite catches up.
+#  - the share runs over the frame's OWN length, `dur` turns: the sprite's reload
+#    count plus one. A firewarrior holds every frame for two turns, and so do a few
+#    banks on everyone (UnitSprite.BANK_STEP: setting fire, the book out and away);
+#    timed over one turn, the body moved for a turn and stood still for the next.
 # So within a clip the phase only ever moves forward. Sprite timing and the
 # sim are untouched.
 static func step_age(st: Array, stepped: bool, frozen: bool, turn_gated: bool,
-		clock: float, frac: float) -> float:
+		clock: float, frac: float, dur := 1.0) -> float:
 	if stepped:
 		st[S_T0] = clock if frozen or not turn_gated else clock - frac
 	elif frozen:
-		st[S_T0] = clock - float(st[S_AGE])
-	var age := clampf(clock - float(st[S_T0]), 0.0, 1.0)
+		st[S_T0] = clock - float(st[S_AGE]) * dur
+	var age := clampf((clock - float(st[S_T0])) / dur, 0.0, 1.0)
 	st[S_AGE] = age
 	return age
 
@@ -1445,7 +1450,7 @@ func update(units: Array, frac: float) -> void:
 		var stepped := true
 		if st == null:
 			st = [bank, f, 0, Vector2(0, 1), -1, Vector3.ZERO, 0, s.frame_total(), false, -1, 0, 0, 0.0, 0.0,
-				-1.0, Vector2(NAN, 0.0), 0.0, -2, -1, -1.0, NAN]
+				-1.0, Vector2(NAN, 0.0), 0.0, -2, -1, -1.0, NAN, 1.0]
 			_st[id] = st
 		elif int(st[S_BANK]) != bank:
 			st[S_BANK] = bank
@@ -1460,7 +1465,11 @@ func update(units: Array, frac: float) -> void:
 		else:
 			stepped = f != int(st[S_FRAME])
 		st[S_FRAME] = f
-		var age := step_age(st, stepped, s.frozen, s.turn_gated, _clock, frac)
+		if stepped:
+			# read off the sprite's own countdown, so a bank's first frame (no count
+			# yet: it steps next turn) runs over one turn and the rest over theirs
+			st[S_DUR] = float(s._cnt + 1) if s.turn_gated else 1.0
+		var age := step_age(st, stepped, s.frozen, s.turn_gated, _clock, frac, st[S_DUR])
 		st[S_SEEN] = _stamp
 		# THE SIM'S HEADING (sim_heading, inlined): the drawn angle when he has
 		# an engine point, the glide's grid step while he glides, else the last.

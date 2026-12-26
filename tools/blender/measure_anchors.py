@@ -193,6 +193,57 @@ def firewarrior_huts(out):
     out[glb] = nodes
 
 
+TEMPLE_OFF = 0.09       # OURS: a flame's centre stands this far out from our wall
+TEMPLE_TURN = 20        # OURS: ...and may slide this many degrees round it, off an awning
+
+
+def temples(out):
+    """`flames` for the four temples: the original burns four torches against its
+    walls (two crossed pairs of ANIBL-92 panels each). Ours has rounder, wider
+    walls, so each keeps its height and moves out to stand just clear of ours, sliding
+    a little round it where a post or an awning is in the way."""
+    glb = os.path.join(MODELS, "temple_tribes_meshy.glb")
+    bvhs = load(glb)
+    nodes = out.setdefault(glb, {})
+    names = sorted(bvhs)
+    with tempfile.TemporaryDirectory() as td:
+        fj = os.path.join(td, "f.json")
+        subprocess.run(["python3", os.path.join(ROOT, "tools/blender/export_reference.py"), "--faces", fj]
+                       + names, check=True, capture_output=True)
+        models = json.load(open(fj))["models"]
+    for name in names:
+        groups = {}
+        for f in models[name]:
+            if f["mat"].startswith("pop_anim_92"):
+                n = len(f["p"])
+                c = (sum(p[0] for p in f["p"]) / n, sum(p[2] for p in f["p"]) / n)
+                groups.setdefault((c[0] > 0, c[1] > 0), []).extend(f["p"])
+        flames = []
+        for _, ps in sorted(groups.items()):
+            fx, fz = sum(p[0] for p in ps) / len(ps), sum(p[2] for p in ps) / len(ps)
+            fy, top = min(p[1] for p in ps), max(p[1] for p in ps)
+            r = math.hypot(fx, fz)
+            best = None
+            for deg in range(-TEMPLE_TURN, TEMPLE_TURN + 1, 2):
+                t = math.atan2(fx, fz) + math.radians(deg)
+                reach = 0.0
+                for i in range(4):
+                    y = fy + (top - fy) * i / 4.0
+                    a, b = G(math.sin(t) * 4.0, y, math.cos(t) * 4.0), G(0.0, y, 0.0)
+                    loc, nrm, fi, d = bvhs[name].ray_cast(a, (b - a).normalized())
+                    if loc is not None:
+                        reach = max(reach, 4.0 - d)
+                # a turn has to earn its place: 0.01 of reach per degree
+                score = reach + 0.01 * abs(deg)
+                if reach > 0.0 and (best is None or score < best[0]):
+                    best = (score, reach + TEMPLE_OFF, t, deg)
+            _, at, t, deg = best
+            flames.append({"from": r3((fx, fy, fz)), "at": r3((math.sin(t) * at, fy, math.cos(t) * at))})
+            print("ANCHORS %s wall torch (%.3f,%.3f,%.3f) r %.3f -> r %.3f, turned %d deg" % (
+                name, fx, fy, fz, r, at, deg))
+        nodes.setdefault(name, {})["flames"] = flames
+
+
 def roof_front_y(bvh, bb_x, bb_y, H, yard):
     """front (Blender +y) edge of the roof: the 99th-percentile y of top-down hits
     above 35% of the height (dwellings: inside the central 62% of the yard's box)"""
@@ -343,10 +394,15 @@ def main():
     out = {}
     if os.environ.get("ANCHORS_ONLY") == "towers_v2":
         guard_towers_v2(out)
+    elif os.environ.get("ANCHORS_ONLY") == "temples":
+        glb = os.path.join(MODELS, "temple_tribes_meshy.glb")
+        out[glb] = json.load(open(glb[:-4] + ".anchors.json"))["nodes"]      # the doors stay
+        temples(out)
     else:
         guard_towers_v2(out)
         firewarrior_huts(out)
         hut_doors(out)
+        temples(out)
         vehicle(out, "balloon_v3_meshy.glb", "obj182", SEATS["balloon"], "basket")
         vehicle(out, "boat_v2_meshy.glb", "obj181", SEATS["boat"], "hull")
     for glb, nodes in out.items():

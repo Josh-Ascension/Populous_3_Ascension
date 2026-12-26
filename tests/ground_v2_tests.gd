@@ -70,7 +70,7 @@ func _keys(t) -> void:
 	t.eq(LR.row_for("ground_material")["names"], ["Faithful", "Ascension"], "ground_material: named Faithful / Ascension")
 	# 2026-11-21 row tidy: two-choice rows and moved groups.
 	t.eq(LR.row_for("model_shade")["choices"], ["d3d", "ascension"], "model_shade: Faithful (Direct3D) / Ascension")
-	t.eq(LR.row_for("building_fire_vfx")["choices"], ["original", "blaze"], "building_fire_vfx: Faithful / Ascension (blaze)")
+	t.eq(LR.row_for("building_fire_vfx")["choices"], ["original", "volume"], "building_fire_vfx: Faithful / Ascension (the 3D fire)")
 	t.eq(String(LR.row_for("fireball_flinch")["group"]), "Effects", "fireball_flinch sits on Effects")
 	t.eq(String(LR.row_for("unit_rim")["group"]), "Interface", "unit_rim sits on Interface")
 	t.eq(String(LR.row_for("unit_outline")["group"]), "Interface", "unit_outline sits on Interface")
@@ -78,8 +78,8 @@ func _keys(t) -> void:
 	mc2.set_value("look", "values", {"model_shade": "poptb", "building_fire_vfx": "flames", "spell_peak": "off"})
 	var m2 = St.new()
 	m2.load_look(mc2)
-	t.eq([String(m2.model_shade), String(m2.building_fire_vfx), String(m2.spell_peak)], ["ascension", "blaze", "on"],
-		"saved Software / Flames / peak off read back as Ascension / blaze / on")
+	t.eq([String(m2.model_shade), String(m2.building_fire_vfx), String(m2.spell_peak)], ["ascension", "volume", "on"],
+		"saved Software / Flames / peak off read back as Ascension / 3D fire / on")
 	s.apply_preset("faithful")
 	for k in KEYS:
 		t.eq(str(s.get(k)), KEYS[k][1], "%s: the faithful preset turns it off" % k)

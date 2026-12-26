@@ -72,6 +72,7 @@ var _err_lines: Array = []
 var _readers_alive := 0
 var _saw_done := false
 var _saw_error := ""
+var _left_out := ""            # Model.left_out_note of the finished conversion
 var _file_count := 0
 var _auto_convert := false
 
@@ -283,7 +284,8 @@ func _refresh() -> void:
 				+ (" Unpacking the installer needs about 700 MB more while it runs."
 				if game_dir.get_extension().to_lower() == "exe" else "")
 		State.DONE:
-			_step_label.text = "Finished: %d files converted. Press Continue to start the game." % _file_count
+			_step_label.text = "Finished: %d files converted. Press Continue to start the game." % _file_count \
+				+ ("\n" + _left_out if _left_out != "" else "")
 		State.FAILED:
 			_step_label.text = fail_text
 			_step_label.add_theme_color_override("font_color", BAD)
@@ -502,7 +504,9 @@ func _converter_finished() -> void:
 		_fail("The converter finished, but its output is missing or was not made for this "
 			+ "version of the game. Please report this.")
 	else:
-		_file_count = int(Model.read_manifest(data_dir.path_join(Model.MANIFEST_NAME)).get("file_count", 0))
+		var made := Model.read_manifest(data_dir.path_join(Model.MANIFEST_NAME))
+		_file_count = int(made.get("file_count", 0))
+		_left_out = Model.left_out_note(made)
 		_bar.value = _bar.max_value
 		message = "Verified: version 1.02, converted."
 		message_bad = false

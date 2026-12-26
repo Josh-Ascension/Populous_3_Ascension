@@ -95,8 +95,27 @@ func run(t) -> void:
 		"the spirit, look-round and two idle variety clips are baked")
 	t.eq(String(UnitModels.clip_entry(tbl, {"stand": {"sub": 7}}, 6).get("clip", "")), "look",
 		"a standing person in the look-round beat (sub 7) plays the look clip")
-	t.eq(String(UnitModels.clip_entry(tbl, {"stand": {"sub": 5}}, 6).get("clip", "")), "stand",
-		"...and in the plain stand (sub 5) the stand clip")
+	t.eq(String(UnitModels.clip_entry(tbl, {"stand": {"sub": 5}}, 6).get("clip", "")), "idle7",
+		"...and in the plain stand (sub 5) the quiet idle, which faces the way he stands")
+	# CAN'T GET THERE (Main._cgt_stand): JUMP frame 1 held is a man with both arms
+	# up, so the model holds the cheer's top pose - standing, not off the ground -
+	# on every unit the players own; a real jump keeps the jump clip.
+	for un in ["brave", "warrior", "firewarrior", "preacher", "spy"]:
+		var cum = UnitModels.new()
+		if not cum.load_unit(un):
+			cum.free()
+			t.skipped += 1
+			continue
+		var csp = cum._lookup({"cgt_pose": true, "state": 33}, 12)
+		t.eq(String((csp[6] as Dictionary).get("clip", "")), "cheer", "%s: cannot reach = the cheer's pose" % un)
+		t.eq(String((cum._lookup({}, 12)[6] as Dictionary).get("clip", "")), "jump", "%s: a real jump still jumps" % un)
+		t.check(String((cum._lookup({"cgt_pose": true, "state": 33}, 6)[6] as Dictionary).get("clip", "")) == "idle7",
+			"%s: a computer player's, held on STAND, just stands" % un)
+		var held := _row_span(cum, int(csp[0]) + int(float(csp[4]) * float(csp[1]) + 0.01))
+		var rest := _row_span(cum, int(csp[0]))
+		t.check(absf(held.x - rest.x) < 0.03, "%s: his feet are on the ground (%.3f against %.3f standing)" % [un, held.x, rest.x])
+		t.check(held.y > rest.y + 0.1, "%s: his hands are over his head (%.2f against %.2f)" % [un, held.y, rest.y])
+		cum.free()
 	t.eq(String(UnitModels.clip_entry(tbl, {"batk": {"a8": 37}, "batk_pos": true}, 11).get("clip", "")), "push_out",
 		"pulling people out of a building (BuildingAttack A8_PULL) plays the push-out clip, not the hammer")
 	t.eq(String(UnitModels.clip_entry(tbl, {"batk": {"a8": 1}, "batk_pos": true}, 11).get("clip", "")), "hammer",
@@ -125,7 +144,7 @@ func run(t) -> void:
 	# The lookup tables answer what clip_entry answers, bank by bank.
 	var lut_bad := []
 	for b in range(0, 128):
-		for u in [{}, {"hammering": true}, {"batk_pos": true}, {"state": 2}, {"fthrown": true}]:
+		for u in [{}, {"hammering": true}, {"batk_pos": true}, {"state": 2}, {"fthrown": true}, {"cgt_pose": true}]:
 			var e: Dictionary = UnitModels.clip_entry(tbl, u, b)
 			var sp = um._lookup(u, b)
 			var want := String(e.get("clip", "")) if not e.is_empty() and clips.has(String(e.get("clip", ""))) else ""
@@ -284,18 +303,18 @@ func run(t) -> void:
 		UnitModels.clip_rows(pray, UnitModels.warp(pe, (float(f1) + 0.5) / 6.0)),
 		"mid-turn, the pose is half-way to the next frame")
 	t.eq(int(um._buf[15]), 1, "the instance carries the owner's tribe")
-	# The STAND clip spans 8 plays of the 6-frame bank: the loop counter rides
-	# on the sprite's own wrap.
+	# The STAND clip spans 17 plays of the 6-frame bank (its base clip, idle7): the
+	# loop counter rides on the sprite's own wrap, so every pose of it is reached.
 	us.set_bank(6)
 	um.update([p], 0.0)
-	var stand: Dictionary = clips["stand"]
+	var idle: Dictionary = clips["idle7"]
 	var seen_rows := {}
-	for _i in range(6 * 8):
+	for _i in range(6 * int(tbl["banks"]["6"]["cycles"])):
 		us.draw_tick(true)
 		um.update([p], 0.0)
-		seen_rows[int(um._buf[12])] = true
-	t.check(seen_rows.size() > 12, "the idle clip advances across sprite cycles (%d rows)" % seen_rows.size())
-	t.eq(int(um._st[us.get_instance_id()][UnitModels.S_LOOPS]), 8, "...counting the sprite's 8 wraps")
+		seen_rows[int(um._buf[12]) - int(idle["row"])] = true
+	t.check(seen_rows.size() == int(idle["frames"]) and seen_rows.has(0) and seen_rows.has(int(idle["frames"]) - 1), "the idle clip advances across sprite cycles (%d rows)" % seen_rows.size())
+	t.eq(int(um._st[us.get_instance_id()][UnitModels.S_LOOPS]), int(tbl["banks"]["6"]["cycles"]), "...counting the sprite's wraps")
 
 	# (3b) FIREBALL FLINCH (OURS, Settings.fireball_flinch): a hit person's model
 	# plays the flinch bank's clip once over the pose he is in, then returns to it.
@@ -806,6 +825,19 @@ func run_shaman(t) -> void:
 	host.free()
 
 
+# The lowest and highest vertex of one baked row, model units.
+func _row_span(um, r: int) -> Vector2:
+	var w: int = um._pimg.get_width()
+	var d: PackedByteArray = um._pimg.get_data()
+	var lo := 9.0
+	var hi := -9.0
+	for c in range(w):
+		var y := d.decode_half((r * w + c) * 8 + 2)
+		lo = minf(lo, y)
+		hi = maxf(hi, y)
+	return Vector2(lo, hi)
+
+
 # THE IN-BETWEEN ONLY MOVES FORWARD (UnitModels.step_age). The real turn
 # scheduler (TurnClock) and the real drawn-frame clock (DrawClock, 40 passes a
 # second) driven in Main's per-frame order - the frame's turns (note_turn
@@ -877,6 +909,56 @@ func run_phase_monotonic(t) -> void:
 			t.eq(back, 0, "bank %d at %s: the model's pose never steps back (worst %.3f rows)" % [bank, mode, worst])
 			t.check(old_back > 0, "...where frame + frac would have (%d times)" % old_back)
 			us.free()
+	# A FIREWARRIOR holds every frame for two turns (UnitSprite.profession_step 1),
+	# so his in-between must fill both: timed over one turn, he moved for a turn and
+	# stood still for the next. Counted on the same real clocks: drawn frames, after
+	# the first loop, on which the pose did not move at all (none), and the largest
+	# move in one of them (a sixtieth of a second is under an eighth of a turn).
+	var fw = UnitModels.new()
+	if fw.load_unit("firewarrior"):
+		for bank in [6, 7, 8]:                   # stand, the fist attack, pray
+			DrawClock.reset()
+			var tc := TurnClock.new()
+			tc.start_level()
+			var us = UnitSprite.new()
+			us._anim = anim
+			us.bank = bank
+			us.height = 0.5
+			us.profession_step = 1
+			var p := {"node": us, "subtype": 6, "kind": "brave", "owner": 0, "gx": 10, "gy": 10, "t": 1.0}
+			var still := 0
+			var back := 0
+			var seen := 0
+			var last_u := -1.0
+			var loops := 0
+			var prev_f := 0
+			for fr in range(900):
+				for _i in range(tc.frame(1.0 / 60.0)):
+					tc.begin_input()
+					tc.advance_game(0)
+					DrawClock.note_turn()
+				if DrawClock.advance(1.0 / 60.0) > 0:
+					us.draw_tick(DrawClock.turned)
+				fw.update([p], tc.frac())
+				var f: int = us.current_frame()
+				if f < prev_f:
+					loops += 1
+				prev_f = f
+				var pos := float(loops * us.frame_total() + f) + float(fw._st[us.get_instance_id()][UnitModels.S_AGE])
+				if fr >= 60:
+					seen += 1
+					if pos < last_u - 1e-4:
+						back += 1
+					elif pos < last_u + 1e-4:
+						still += 1
+				last_u = pos
+			t.eq(back, 0, "firewarrior bank %d: the pose never steps back" % bank)
+			# a step that waits a drawn frame for its pass holds the pose for that one frame
+			t.check(still * 20 < seen, "firewarrior bank %d: he keeps moving through both turns of a frame (still on %d of %d drawn frames)" % [bank, still, seen])
+			us.free()
+	else:
+		t.skipped += 1
+	fw.free()
 	# A held frame keeps the share it was drawn at - a freeze mid-interval no
 	# longer drops the pose back to the frame's key.
 	var st := [6, 2, 0, Vector2.ZERO, -1, Vector3.ZERO, 0, 6, false, -1, 0, 0, 0.0, 0.0]

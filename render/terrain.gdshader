@@ -450,6 +450,8 @@ uniform sampler2D cliff_idx : filter_nearest, repeat_disable;
 uniform sampler2D dyn_light_tex : filter_linear, repeat_enable;
 uniform bool use_dyn_light = false;
 uniform float dyn_light_size = 128.0;
+// OURS (Settings.fire_light "smooth"): the texel is the eased level times 8.
+uniform bool dyn_light_smooth = false;
 
 // FOG OF WAR (sim/World.gd `explored`, docs/engine/decodes/visibility.md
 // §4.1). The engine's tile composer for a fog level (FUN_004c0ec0) gives each
@@ -912,8 +914,8 @@ void vertex() {
 	// identity, which is what unlit ground has always drawn.
 	v_shade = land_shade;
 	if (use_dyn_light) {
-		v_shade += floor(texture(dyn_light_tex,
-			(UV + 0.5) / dyn_light_size).r * 255.0 + 0.5);
+		float dl = texture(dyn_light_tex, (UV + 0.5) / dyn_light_size).r * 255.0;
+		v_shade += dyn_light_smooth ? dl / 8.0 : floor(dl + 0.5);
 	}
 #ifdef TERRAIN_FOG
 	v_fog = texture(fog_tex, (UV + 0.5) / fog_size).r * 255.0;

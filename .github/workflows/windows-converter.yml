@@ -22,6 +22,11 @@ name: windows-converter
 
 on:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Also build and check the macOS ffmpeg (Mac minutes bill at 10x)
+        type: boolean
+        default: true
   push:
     branches: [release/windows-converter]
 
@@ -48,6 +53,7 @@ jobs:
           retention-days: 14
 
   ffmpeg-macos:
+    if: github.event_name != 'workflow_dispatch' || inputs.macos
     runs-on: macos-latest
     timeout-minutes: 45
     steps:

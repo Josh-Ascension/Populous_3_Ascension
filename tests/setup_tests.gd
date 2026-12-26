@@ -121,6 +121,12 @@ func _manifest(t) -> void:
 	nov.erase("converter_version")
 	t.check(Model.manifest_problem(nov) != "", "manifest: no version is refused")
 	t.check(Model.manifest_problem({}) != "", "manifest: an empty manifest is refused")
+	# A copy whose expansion could not be converted: usable, and Setup says so.
+	var part := good.duplicate()
+	part["uw_left_out"] = "Undiscovered Worlds front end: x"
+	t.eq(Model.manifest_problem(part), "", "manifest: data without the expansion is usable")
+	t.check(Model.left_out_note(part).begins_with("Undiscovered Worlds was left out"), "manifest: ...and Setup says it was left out")
+	t.eq(Model.left_out_note(good), "", "manifest: a whole conversion adds no note")
 	# On disk: both files, both valid.
 	var d := ROOT + "/data1"
 	_write(d + "/" + Model.MANIFEST_NAME, JSON.stringify(good))
@@ -152,6 +158,28 @@ func _game_dir(t) -> void:
 	t.check(String(r["error"]).contains("Browse for the GOG installer")
 		and String(r["error"]).contains("don't need to reinstall"),
 		"game: ...and offers the installer route instead of a reinstall")
+	# The packed European 1.01 program: named, not called an unknown patch.
+	var pk := PackedByteArray()
+	pk.resize(0x200)
+	pk.encode_u16(0, 0x5a4d)
+	pk.encode_u32(0x3c, 0x80)
+	pk.encode_u32(0x80, 0x4550)
+	pk.encode_u16(0x86, 2)
+	pk.encode_u16(0x94, 0xe0)
+	t.check(not Model.exe_is_packed(pk), "game: an ordinary program is not packed")
+	var nm := ".petite".to_ascii_buffer()
+	for i in range(nm.size()):
+		pk[0x80 + 24 + 0xe0 + 40 + i] = nm[i]
+	t.check(Model.exe_is_packed(pk), "game: a .petite section means packed")
+	t.check(not Model.exe_is_packed(pk.slice(0, 0x1a0)), "game: ...and a cut-off file is not misread")
+	var ef := FileAccess.open(base + "/D3DPopTB.exe", FileAccess.WRITE)
+	ef.store_buffer(pk)
+	ef.close()
+	var rp := Model.check_game_dir(base)
+	t.check(not rp["ok"] and String(rp["error"]).contains("European 1.01")
+		and String(rp["error"]).contains("Browse for the GOG installer"),
+		"game: the packed European 1.01 copy is explained")
+	_write(base + "/D3DPopTB.exe", "not the real exe")
 	# The GOG installer route: a cheap check here, the converter does the rest.
 	t.check(not Model.check_installer(base + "/nope.exe")["ok"], "installer: a missing file is refused")
 	t.check(String(Model.check_installer(base + "/levels/constant.dat")["error"]).contains("setup_populous"),

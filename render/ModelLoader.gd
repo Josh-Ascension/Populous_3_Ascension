@@ -475,13 +475,21 @@ func fire_materials() -> Array:
 # shader, in place - the faces, their morph, UV slide and curvature are the
 # material's and the mesh's, so nothing is rebuilt and nothing else moves.
 var panel_fire_flames := false
+var panel_fire_hidden := false     # the 3D fires (vfx/PanelFires.gd) draw instead
+const FIRE_NONE_SHADER := "res://render/vfx/fire_none.gdshader"
+
+
+func _panel_fire_shader() -> Shader:
+	if panel_fire_hidden:
+		return load(FIRE_NONE_SHADER)
+	return load(FIRE_FLAMES_SHADER if panel_fire_flames else FIRE_SHADER)
 
 
 func set_panel_fire(flames: bool) -> void:
 	panel_fire_flames = flames
 	if _fire_materials.is_empty():
 		return
-	var sh: Shader = load(FIRE_FLAMES_SHADER if flames else FIRE_SHADER)
+	var sh := _panel_fire_shader()
 	for m in _fire_materials:
 		var sm := m as ShaderMaterial
 		if sm.shader == sh:
@@ -515,7 +523,7 @@ func _load_texture_animation(shader: Shader) -> void:
 	var fire := {}
 	for t in tb.get("fire_targets", []):
 		fire[int(t)] = true
-	var fire_shader: Shader = load(FIRE_FLAMES_SHADER if panel_fire_flames else FIRE_SHADER) \
+	var fire_shader: Shader = _panel_fire_shader() \
 		if not fire.is_empty() else null
 	for rec in tb.get("records", []):
 		var target := int(rec["target"])

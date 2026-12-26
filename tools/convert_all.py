@@ -105,6 +105,34 @@ def modified_copy(game):
             "added": added[:20], "missing": missing[:40]}
 
 
+def missing_note(game):
+    """One sentence naming the files this copy lacks, for the message a player
+    sees when a step fails: everything at once, not one file per attempt."""
+    mod = modified_copy(game)
+    if not mod or not mod["missing_count"]:
+        return ""
+    first = mod["missing"][:6]
+    more = mod["missing_count"] - len(first)
+    return (". This copy of the game lacks %d of the original 1.02 files (%s%s). "
+            "The GOG installer, or a fresh GOG or Steam install, has them all."
+            % (mod["missing_count"], ", ".join(first),
+               " and %d more" % more if more > 0 else ""))
+
+
+UW_OUTPUTS = ("levluw", "uw_frontend.json", "uw_fe_art")
+
+
+def drop_uw(out):
+    """Remove what the Undiscovered Worlds steps wrote, so the game sees a copy
+    without the expansion rather than half of it."""
+    for name in UW_OUTPUTS:
+        p = os.path.join(out, name)
+        if os.path.isdir(p):
+            shutil.rmtree(p)
+        elif os.path.exists(p):
+            os.remove(p)
+
+
 def _claim_stdout():
     global _PROTO
     sys.stdout.flush()
@@ -481,9 +509,12 @@ def main(argv=None):
         ctx = Ctx()
         ctx.game, ctx.out = game, work
         n = len(steps)
+        uw_failed = None
         for i, (name, kind, payload, flags) in enumerate(steps, 1):
             say("PROGRESS %d/%d %s" % (i, n, name))
             print("== %s ==" % name)
+            if uw_failed and "uw" in flags:
+                continue
             try:
                 if kind == "fn":
                     payload(ctx)
@@ -496,7 +527,14 @@ def main(argv=None):
                 if "soft" in flags:
                     say("WARN %s failed (non-fatal): %s" % (name, e))
                     continue
-                raise Fail("step '%s' failed: %s" % (name, e))
+                if "uw" in flags and args.player:
+                    # The main game is whole without the expansion.
+                    uw_failed = "%s: %s" % (name, e)
+                    say("WARN left Undiscovered Worlds out: %s" % uw_failed)
+                    drop_uw(work)
+                    continue
+                raise Fail("step '%s' failed: %s%s"
+                           % (name, e, missing_note(game) if args.player else ""))
 
         if args.player:
             zip_path = os.path.join(out, "gamedata.zip")
@@ -505,6 +543,8 @@ def main(argv=None):
                         "exe_tables_sha256": exe_tables.TABLES_SHA256,
                         "constant_sha256": const_sha, "file_count": count,
                         "skipped": skipped, "profile_skipped": profile_skipped}
+            if uw_failed:
+                manifest["uw_left_out"] = uw_failed
             mod = modified_copy(game)
             if mod:
                 manifest["modified"] = mod
