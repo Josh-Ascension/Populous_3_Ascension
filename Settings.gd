@@ -377,8 +377,8 @@ var spell_clouds := "ascension"
 # lightning; SpellCloud.HURRICANE_NAMES, docs/ascension/hurricane_cloud_grid.jpg).
 # Puffs and bands are both built; a storm look is built when chosen (live: the
 # cloud rebuilds on the next frame).
-const HURRICANE_CLOUDS_CHOICES := ["deck", "puffs", "bands", "storm1", "storm2", "storm3", "storm4", "storm5", "winds", "winds2"]
-var hurricane_clouds := "deck"      # no longer a row (2026-11-20): the deck alone; --gfx reaches the rest
+const HURRICANE_CLOUDS_CHOICES := ["volume", "deck", "puffs", "bands", "storm1", "storm2", "storm3", "storm4", "storm5", "winds", "winds2"]
+var hurricane_clouds := "volume"    # not a row: one cloud with depth (docs/ascension/hurricane.md); --gfx reaches the rest ("deck" = the flat decks)
 # The Ascension Thunderstorm's cloud SHAPE: "tower" (the default since 2026-11-16) =
 # a cumulonimbus anvil high over the strike, rain falling from its flat dark base
 # (SpellCloud.THUNDER_DEFAULT_SHAPE / _RENDER; docs/ascension/thunder_cloud_anvil_grid.jpg);
@@ -584,11 +584,21 @@ var carry_bundle := "meshy"
 #                  clip turn for turn with the sprite (bow to arms up in two
 #                  turns). Draw only.
 var pray_motion := "calm"
+#   smooth_text    "on": the original's lettering redrawn at 3-4 times its size,
+#                  same shapes, widths and colours (ui/SmoothFont.gd), so text is
+#                  sharp in a modern window. "off" is the original's pixels.
+var smooth_text := "on"
 #   one_sun        "on": models, people, cast shadows, contact shade and the sea's
 #                  highlight all take the north-east sun the ground and the sky
 #                  are already painted with. "off": the engine's own model sun
 #                  (south-east) and our older shadow light (north-west). Draw only.
 var one_sun := "on"
+#   sky_depth      "volume": the Ascension clouds are a ray-marched layer of 3D
+#                  cloud (render/sky_volume.gdshaderinc). Only with cloud_style =
+#                  lit. "on": four flat layers in the same colours, shaded to look
+#                  thick (sky_backdrop.gdshader SKY_DEPTH), and what is drawn
+#                  without the noise file. "off": one flat layer. Draw only.
+var sky_depth := "volume"
 #   sea_light      "on": sun sparkle and the sky's reflection on the stylised sea
 #                  (render/sea_light.gdshaderinc), in place of its older glints.
 var sea_light := "on"
@@ -1863,7 +1873,7 @@ const LOOK_FAITHFUL := {
 	"ground_contact": "off", "ground_shade": "engine", "ground_material": "original",
 	"vfx_lights": "off", "camera_impulse": "off", "spell_flash": "rect",
 	"ground_scars": "off", "lightning_afterimage": "off", "spell_peak": "off",
-	"firestorm_detail": "off", "refract_ring": "off", "vfx_kit": "off", "cast_lightning": "off", "stride_sync": "off", "carry_bundle": "simple", "pray_motion": "turn", "one_sun": "off", "sea_light": "off", "wind": "off", "unit_pop": "off",
+	"firestorm_detail": "off", "refract_ring": "off", "vfx_kit": "off", "cast_lightning": "off", "stride_sync": "off", "carry_bundle": "simple", "pray_motion": "turn", "smooth_text": "off", "one_sun": "off", "sky_depth": "off", "sea_light": "off", "wind": "off", "unit_pop": "off",
 	"ssao": false, "render_cap": "off", "draw_cap": 40, "flyby_smooth": false,
 }
 # The Ascension solar system's sub-looks: key -> choices, Ascension's first.
@@ -2157,8 +2167,8 @@ func load_look(cfg: ConfigFile) -> void:
 			if k == "hut_crest" or k == "ground_detail" or k == "footprint_grid" \
 					or k == "stride_sync" or k == "terrain_scale" \
 					or k == "terrain_detail" or k == "sky_art" or k == "sky_lens" \
-					or k == "hurricane_clouds" or k == "smoke_blend" or k == "pray_motion" \
-					or k == "panel_count_scale" or k == "one_sun" or k == "sea_light" or k == "wind" or k == "unit_pop":
+					or k == "hurricane_clouds" or k == "smoke_blend" or k == "pray_motion" or k == "smooth_text" \
+					or k == "panel_count_scale" or k == "one_sun" or k == "sky_depth" or k == "sea_light" or k == "wind" or k == "unit_pop":
 				continue   # no longer player choices (2026-11-18): Meshy panels; High
 			if k == "guardpost_model" and not (vals[k] in GUARDPOST_ROW):
 				guardpost_model = "fire_low"
@@ -2287,7 +2297,7 @@ func _apply_gfx_kv(k: String, v: String) -> void:
 		"tornado_vfx": tornado_vfx = v if v in TORNADO_VFX_CHOICES else "original"
 		"swarm_vfx": swarm_vfx = v if v in SWARM_VFX_CHOICES else "original"
 		"spell_clouds": spell_clouds = v if v in SPELL_CLOUDS_CHOICES else "original"
-		"hurricane_clouds": hurricane_clouds = v if v in HURRICANE_CLOUDS_CHOICES else "deck"
+		"hurricane_clouds": hurricane_clouds = v if v in HURRICANE_CLOUDS_CHOICES else "volume"
 		"thunder_clouds": thunder_clouds = v if v in THUNDER_CLOUDS_CHOICES else "deck"
 		"shore_waves": shore_waves = v if v in SHORE_WAVES_CHOICES else "lapping"
 		"earthquake_vfx": earthquake_vfx = v if v in QUAKE_VFX_CHOICES else "original"
@@ -2338,6 +2348,8 @@ func _apply_gfx_kv(k: String, v: String) -> void:
 		"unit_pop": unit_pop = "on" if v in ["on", "1", "true"] else "off"
 		"sea_light": sea_light = "on" if v in ["on", "1", "true"] else "off"
 		"one_sun": one_sun = "on" if v in ["on", "1", "true"] else "off"
+		"sky_depth": sky_depth = v if v == "volume" else "on" if v in ["on", "1", "true"] else "off"
+		"smooth_text": smooth_text = "on" if v in ["on", "1", "true"] else "off"
 		"pray_motion": pray_motion = "turn" if v in ["turn", "off", "0", "false"] else "calm"
 		"vfx_kit": vfx_kit = "on" if v in ["on", "1", "true"] else "off"
 		"fire_blend": fire_blend = v

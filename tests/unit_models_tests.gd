@@ -521,6 +521,25 @@ func run_hit_banks(t) -> void:
 const SHAMAN_TRIBES := ["blue", "red", "yellow", "green"]
 
 
+# A clip's lowest point without the staff in her hand, body heights: the held staff is the
+# mesh's top-right atlas corner (tools/blender/prep_shaman_staff.py) and is no floor.
+func _figure_low(unit: String, raw: PackedByteArray, vw: int, clip: Dictionary) -> float:
+	var b := FileAccess.get_file_as_bytes(UnitModels.DIR + unit + "_mesh.bin")
+	var nv := b.decode_u32(0)
+	var uv := 8 + nv * 12
+	var ids := uv + nv * 8
+	var cols := {}
+	for i in range(nv):
+		if b.decode_float(uv + i * 8) < 0.751 or b.decode_float(uv + i * 8 + 4) > 0.249:
+			cols[int(b.decode_float(ids + i * 4))] = true
+	var low := INF
+	for k in range(int(clip["frames"])):
+		var row := (int(clip["row"]) + k) * vw * 8
+		for col: int in cols:
+			low = minf(low, raw.decode_half(row + col * 8 + 2))
+	return low
+
+
 func run_shaman(t) -> void:
 	print("\n[ascension 3D people: the four tribal shamans]")
 	if not FileAccess.file_exists("res://gamedata/animations.json"):
@@ -545,6 +564,36 @@ func run_shaman(t) -> void:
 		var clips: Dictionary = info["clips"]
 		t.eq(Array(tbl["subtypes"]), [7.0], "%s: the table is person subtype 7" % unit)
 		t.eq(Array(tbl["owners"]), [float(owner)], "%s: the table owns only owner %d" % [unit, owner])
+		# Her idle is one still pose (hand on hip, +idle in bake_unit_vat.py): she breathes and
+		# taps the staff, but nothing strays far from the first row, and her feet stay put.
+		var st: Dictionary = clips["stand"]
+		var vw := int(info["vat_width"])
+		var raw := FileAccess.get_file_as_bytes(UnitModels.DIR + unit + "_vat.bin")
+		var r0 := int(st["row"])
+		var far := 0.0
+		var foot := 0.0
+		var tap := 0.0
+		for col in range(vw):
+			var o := (r0 * vw + col) * 8
+			var p0 := Vector3(raw.decode_half(o), raw.decode_half(o + 2), raw.decode_half(o + 4))
+			for k in range(1, int(st["frames"])):
+				o = ((r0 + k) * vw + col) * 8
+				var d := Vector3(raw.decode_half(o), raw.decode_half(o + 2), raw.decode_half(o + 4)) - p0
+				far = maxf(far, d.length())
+				if p0.y < 0.03 and absf(d.y) < 0.001:
+					foot = maxf(foot, d.length())
+				elif p0.y < 0.03:
+					tap = maxf(tap, d.y)
+		t.check(far > 0.015 and far < 0.08, "%s stand: a still pose that breathes (%.3f)" % [unit, far])
+		t.check(foot < 0.004, "%s stand: her feet stay put (%.4f)" % [unit, foot])
+		t.check(tap > 0.02 and tap < 0.04, "%s stand: the staff's foot lifts and taps (%.3f)" % [unit, tap])
+		# The FIGURE stands on the floor, not the staff she holds (its texels are the atlas's corner).
+		for clip in ["stand", "walk", "run"]:
+			var low := _figure_low(unit, raw, vw, clips[clip])
+			t.check(absf(low) < 0.012, "%s %s: she is on the ground (%.3f)" % [unit, clip, low])
+		# (kneeling, the headdress may dip under it in the bow; she never hangs above it)
+		var kneel := _figure_low(unit, raw, vw, clips["pray"])
+		t.check(kneel < 0.012 and kneel > -0.20, "%s pray: she kneels on the ground (%.3f)" % [unit, kneel])
 		# Every mapped bank: a baked clip, and the bank is the anim it says - the
 		# per-tribe banks are base + tribe, so the name is checked on the base.
 		var bad := []

@@ -75,6 +75,8 @@ func _note_draws(g: GeometryInstance3D) -> void:
 				if k != "":
 					var draws: Array = _codes.get_or_add(k, [])
 					var one: Array = [_layouts[key][s][0], _layouts[key][s][1], inst]
+					if g.transparency > 0.0:     # fading out: drawn by another pass
+						one.append(1)
 					if one not in draws:
 						draws.append(one)
 				at = at.next_pass

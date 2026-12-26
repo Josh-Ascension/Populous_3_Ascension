@@ -26,6 +26,7 @@ func run(t) -> void:
 	_buildings_trees(t)
 	_douse(t)
 	_determinism(t)
+	_volume_look(t)
 
 
 func _flat_world(alt := 300):
@@ -278,3 +279,50 @@ func _determinism(t) -> void:
 	t.check(not (trace[0] as Array).is_empty(), "the determinism run throws people (%d events)"
 		% (trace[0] as Array).size())
 	t.eq(trace[0], trace[1], "two runs of one storm are identical, event for event")
+
+
+# --- the volume look (render/HurricaneFx.gd, hurricane_clouds = volume) ---------
+func _volume_look(t) -> void:
+	var Fx = load("res://render/HurricaneFx.gd")
+	var Settings = load("res://Settings.gd")
+	t.eq(Settings.new().hurricane_clouds, "volume", "Hurricane look: the Ascension default is the cloud with depth")
+	t.eq(Settings.LOOK_FAITHFUL["hurricane_clouds"], "bands", "...and Faithful's value is untouched")
+	t.check("deck" in Settings.HURRICANE_CLOUDS_CHOICES, "...the flat decks stay reachable")
+	t.check(Fx._is_volume("volume") and not Fx._is_volume("deck") and not Fx._is_winds("volume"),
+		"...volume is a look of its own")
+	# The cloud's floor clears any land (1024 = 4 wu): the shader's depth test relies on it.
+	t.check(Fx.VOL_H0 > 4.0 and Fx.VOL_H1 > Fx.VOL_H0, "the cloud floor stands above the highest land")
+	var img := Image.load_from_file(Fx.NOISE_PNG)
+	t.check(img != null and img.get_size() == Vector2i(512, 256), "the storm noise loads (tools/hurricane_noise.py)")
+	if img != null:
+		# It must tile across v (once round the eye) or a seam shows as a line
+		# from the eye to the rim.
+		var seam := 0.0
+		var inner := 0.0
+		for x in range(0, 512, 4):
+			seam += absf(img.get_pixel(x, 255).r - img.get_pixel(x, 0).r)
+			inner += absf(img.get_pixel(x, 100).r - img.get_pixel(x, 101).r)
+		for y in range(256):
+			seam += absf(img.get_pixel(511, y).r - img.get_pixel(0, y).r)
+			inner += absf(img.get_pixel(200, y).r - img.get_pixel(201, y).r)
+		t.check(seam < inner * 2.0, "...and tiles both ways (%.2f across the seam, %.2f inside)" % [seam, inner])
+	# The drum's faces point outward (Godot's front face is clockwise): the
+	# shader draws only the far side, so one flipped face is a hole or a double.
+	var fx = Fx.make()
+	var arr: Array = fx._drum(10.0, 4.3, 6.4, 3, 12).surface_get_arrays(0)
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var bad := 0
+	var faces := 0
+	for i in range(0, ix.size(), 3):
+		var a := v[ix[i]]
+		var b := v[ix[i + 1]]
+		var c := v[ix[i + 2]]
+		var n := (c - a).cross(b - a)
+		if n.length() < 1e-5:
+			continue                   # the fans' collapsed centre triangles
+		faces += 1
+		if n.dot((a + b + c) / 3.0 - Vector3(0.0, 5.35, 0.0)) <= 0.0:
+			bad += 1
+	t.check(faces > 100 and bad == 0, "every face of the cloud drum points outward (%d of %d wrong)" % [bad, faces])
+	fx.free()

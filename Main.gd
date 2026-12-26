@@ -32,6 +32,7 @@ const SeaDistance = preload("res://render/SeaDistance.gd")
 const SpriteAtlas = preload("res://render/SpriteAtlas.gd")
 const SpriteIds = preload("res://render/SpriteIds.gd")
 const Settings = preload("res://Settings.gd")
+const SmoothText = preload("res://ui/BitmapFont.gd")   # the `smooth_text` look
 const AudioBank = preload("res://audio/AudioBank.gd")
 const MusicDirector = preload("res://audio/MusicDirector.gd")
 const MusicLevel = preload("res://sim/MusicLevel.gd")
@@ -43,6 +44,7 @@ const SKY_CLOUDS_SHADER = preload("res://render/sky_clouds.gdshader")
 const SKY_BACKDROP_SHADER = preload("res://render/sky_backdrop.gdshader")
 const SkyBackdrop = preload("res://render/SkyBackdrop.gd")
 const CloudLook = preload("res://render/CloudLook.gd")
+const CloudVolume = preload("res://render/CloudVolume.gd")
 const SkyStorm = preload("res://render/SkyStorm.gd")
 const SidePanelScene = preload("res://ui/SidePanel.tscn")
 const SidePanel = preload("res://ui/SidePanel.gd")
@@ -696,6 +698,7 @@ func _ready() -> void:
 
 	settings = Settings.new()
 	settings.load_or_default()
+	SmoothText.set_smooth(str(settings.smooth_text) == "on")
 	print("Graphics: ", settings.describe())
 	# OURS (rule 5): the launch edition chooser (ui/EditionChooser.gd), before
 	# anything of the front end draws. It asks once per process; the pick is
@@ -1669,6 +1672,23 @@ static var _demo_walk = null
 static var _demo_from := 2
 
 
+# OURS: the Debug menu's "Win this level", for skipping one that is stuck. It
+# sets the player's own FORCE WIN bit, the one a level script's
+# TRIGGER_LEVEL_WON sets, so the next evaluation (within 16 turns) wins the
+# level by the ordinary path: celebration, statistics, campaign progress, save.
+# Returns false when there is nothing to win (no level, or already decided).
+func debug_win_level() -> bool:
+	if victory == null or _endgame_announced:
+		return false
+	var lp := int(victory.local_player)
+	victory.flags[lp] = int(victory.flags.get(lp, 0)) | Victory.FLAG_FORCE_WIN
+	print("DEBUG_WIN_LEVEL turn=%d" % turn_clock.game_turns)
+	if debug_menu != null and debug_menu.visible:
+		debug_menu.toggle()
+	_set_paused(false)                       # closes the ESC menu, if that is where it was
+	return true
+
+
 func _play_level(res: String) -> void:
 	print("LEVEL_PICK %s" % res)
 	_level_override = res
@@ -1768,6 +1788,7 @@ func _open_front_end() -> void:
 	add_child(dbg)
 	debug_menu = load("res://ui/DebugMenu.gd").new()
 	debug_menu.settings = settings
+	debug_menu.in_level = false              # no level here to win
 	dbg.add_child(debug_menu)
 	debug_menu.curve_scale_changed.connect(func(v): settings.curve_scale = v)
 	debug_menu.level_chosen.connect(_play_level)
@@ -1781,6 +1802,11 @@ func _open_front_end() -> void:
 	_title.debug_menu = debug_menu
 	layer.add_child(_title)
 	_title.chosen.connect(_on_front_end)
+	# OURS (rule 5): the main menu's edition switch. A fresh front end, as after the
+	# launch chooser; whether a launch asks stays as the player left it.
+	_title.edition_picked.connect(func(ed: String) -> void:
+		settings.choose_edition(ed, not settings.ask_edition)
+		get_tree().reload_current_scene.call_deferred())
 	_title.load_guard = _title_load_guard   # OURS (rule 5)
 	# The replay player (sim/RollingDemoReplay.gd): a GAME entry opens when its
 	# converted replay exists (0x4b3ed0).
@@ -2313,6 +2339,11 @@ static func perf_sizes(obj: Object, prefix: String, depth: int) -> Array:
 # --time-scale k > 1 asks for k times the turns per frame on purpose and runs
 # them all, as the exe does with no computer player.
 func _sim_frame(delta: float) -> bool:
+	# A pending load waits for the "Preparing graphics" screen. Poured under it,
+	# the save overwrote _graphics_prep and freed the screen half way through:
+	# the 3D world stayed switched off, and the next launch prepared again.
+	if _graphics_prep != null:
+		return false
 	if SaveGame.physics_hook(self):  # saved games: a pending load, harness save/dump points
 		return true                  # the scene is going: nothing more this frame
 	_tick_press_keys()               # harness: --press-key (20 Hz physics-step clock)
@@ -7580,12 +7611,13 @@ static func _seam_shift(c: Color, d: Color, t: float) -> Color:
 
 
 # Mean colour of an image, for the backdrop's fallback/radiance colour.
-func _image_mean(tex: ImageTexture) -> Color:
+# Mean colour of the picture, or of its top `rows` share only.
+func _image_mean(tex: ImageTexture, rows: float = 1.0) -> Color:
 	var img := tex.get_image()
 	var acc := Vector3.ZERO
 	var n := 0
 	var step := maxi(1, img.get_width() / 64)
-	for y in range(0, img.get_height(), step):
+	for y in range(0, int(img.get_height() * rows), step):
 		for x in range(0, img.get_width(), step):
 			var c := img.get_pixel(x, y)
 			acc += Vector3(c.r, c.g, c.b)
@@ -7684,14 +7716,22 @@ func _setup_backdrop_sky(mat: ShaderMaterial) -> bool:
 		mat.set_shader_parameter("cloud_lit", pal["lit"])
 		mat.set_shader_parameter("cloud_dark", pal["dark"])
 		mat.set_shader_parameter("cloud_cover", pal["cover"])
-	print("CLOUD_STYLE %s mode=%d" % [settings.cloud_style, cloud_mode])
+		var above := _image_mean(base if base != null else a, 0.5)
+		var tones: Array = CloudLook.shades_of(CloudLook.as_drawn(pal["lit"]),
+			CloudLook.as_drawn(pal["dark"]), above)
+		mat.set_shader_parameter("vol_lift", CloudLook.lift_for(CloudLook.as_drawn(pal["lit"]), above))
+		mat.set_shader_parameter("cloud_shade", tones[0])
+		mat.set_shader_parameter("cloud_mid", tones[1])
+	print("CLOUD_STYLE %s mode=%d depth=%s" % [settings.cloud_style, cloud_mode, settings.sky_depth])
 	# Compile out what this sky cannot reach (sky_backdrop.gdshader "BUILD-TIME
 	# SPECIALISATION"). `--sky-define NAME` adds a debug define (SKY_MESH_CHECK);
 	# sky_defs_mode is the bench A/B: "0" the whole shader, "loop" the plain
 	# 36-triangle mesh lookup, "0loop" both (the shader as it was).
 	var defs := PackedStringArray()
 	if sky_defs_mode != "0":
-		defs = SkyBackdrop.defines_for(not _sky_lens.is_empty(), _sky_style_mask(), cloud_mode)
+		defs = SkyBackdrop.defines_for(not _sky_lens.is_empty(), _sky_style_mask(), cloud_mode,
+			str(settings.sky_depth) != "off", _bind_cloud_volume(mat, cloud_mode))
+	_sky_deep = "SKY_DEPTH" in defs
 	if sky_defs_mode == "loop" or sky_defs_mode == "0loop":
 		defs.append("SKY_MESH_LOOP")
 	var ua := LaunchArgs.user_args()
@@ -7700,9 +7740,23 @@ func _setup_backdrop_sky(mat: ShaderMaterial) -> bool:
 			defs.append(ua[i + 1])
 	mat.shader = SkyBackdrop.specialised(defs)
 	sky_backdrop = SkyBackdrop.new()
+	sky_backdrop.anchored = SkyBackdrop.VOLUME in defs
 	print("Sky: decoded backdrop, %s art for theme %s (%d cloud layer%s%s)"
 		% ["d3d" if base != null else "sky0", theme, 2 if b != null else 1,
 			"" if b == null else "s", ", base gradient" if base != null else ""])
+	return true
+
+
+# sky_depth=volume: the 3D noise. False without it (the sky then draws "on").
+func _bind_cloud_volume(mat: ShaderMaterial, cloud_mode: int) -> bool:
+	if str(settings.sky_depth) != "volume" or cloud_mode != CloudLook.MODES["lit"]:
+		return false
+	var tex: Array = CloudVolume.textures()
+	if tex.is_empty():
+		push_warning("sky_depth=volume: no %s" % CloudVolume.PATH)
+		return false
+	mat.set_shader_parameter("vol_shape", tex[0])
+	mat.set_shader_parameter("vol_detail", tex[1])
 	return true
 
 
@@ -8185,6 +8239,32 @@ func _update_sky_sun() -> void:
 	sky_material.set_shader_parameter("cam_aspect", vsz.x / maxf(vsz.y, 1.0))
 
 
+# The look key sky_depth is on and the built sky draws it.
+var _sky_deep := false
+
+
+# SKY DEPTH: the clouds take the scene's sun (AscShade.sun_for), not a fixed
+# direction of the sheet. The sheet turns HALF as far as the camera, so the sun
+# is taken in view space first and then into the sheet by the sky's own angle:
+# the lit side of a cloud always agrees with the shadows on the ground below it.
+static func sky_sun_view(sun: Vector3, basis: Basis) -> Vector2:
+	var right := Vector2(basis.x.x, basis.x.z).normalized()
+	var fwd := Vector2(right.y, -right.x)
+	var s := Vector2(sun.x, sun.z).normalized()
+	return Vector2(s.dot(right), s.dot(fwd))
+
+
+func _update_sky_depth(ang: float) -> void:
+	var sun: Vector3 = AscShade.sun_for(str(settings.one_sun))
+	var v := sky_sun_view(sun, camera.global_transform.basis)
+	var s := Vector2(v.x * cos(ang) + v.y * sin(ang), v.y * cos(ang) - v.x * sin(ang))
+	sky_material.set_shader_parameter("cloud_sun", s)
+	if str(settings.sky_depth) == "volume":
+		var flat := Vector2(sun.x, sun.z).length()
+		sky_material.set_shader_parameter("vol_sun", Vector3(s.x * flat, s.y * flat, sun.y))
+	sky_material.set_shader_parameter("cloud_back", v.y)
+
+
 func _update_sky() -> void:
 	if sky_material == null:
 		return
@@ -8209,6 +8289,8 @@ func _update_sky() -> void:
 	sky_material.set_shader_parameter("scroll", sky_backdrop.offset_texels())
 	if _sky_style_mask() & 18:
 		_update_sky_sun()
+	if _sky_deep:
+		_update_sky_depth(ang)
 	sky_material.set_shader_parameter("sky_cos", cos(ang))
 	sky_material.set_shader_parameter("sky_sin", sin(ang))
 	sky_material.set_shader_parameter("horizon_frac",
@@ -16084,7 +16166,7 @@ func _lightning_strike(gx: int, gy: int, owner: int, spare_own_shaman := true) -
 		return 0
 	var nk: int = constants.geti("LIGHTNING_NUM_KILLS", 6)
 	var n := 0
-	for p in people.at_cell(gx, gy).duplicate():
+	for p in people.on_map_at(gx, gy).duplicate():
 		if n > nk:
 			break
 		if bool(p.get("dead", false)):
@@ -30126,6 +30208,7 @@ func _setup_hud() -> void:
 	debug_menu.unlimited_range_toggled.connect(func(on): debug_unlimited_range = on)
 	debug_menu.ascension_spells_toggled.connect(set_debug_ascension_spells)
 	debug_menu.level_chosen.connect(_play_level)
+	debug_menu.win_level_asked.connect(debug_win_level)
 	debug_menu.look_chosen.connect(_set_look.bind(false))   # OURS: the Look row
 	debug_menu.look_key_chosen.connect(_set_look_key)
 	debug_menu.select_level(level_res)
@@ -30858,7 +30941,7 @@ func _apply_water_style() -> void:
 			modern_water.copy_frame(terrain_mat as ShaderMaterial, GlobeMesh.origin,
 				sun_light.global_transform.basis.z if sun_light != null else Vector3.UP)
 const LOOK_ENV_KEYS := ["sky", "sky_art", "sky_brightness", "sky_lens", "sky_seam", "sky_style",
-	"cloud_style",
+	"cloud_style", "sky_depth",
 	"ssao", "glow"]
 const LOOK_UI_KEYS := ["popup_scale", "panel_count_scale", "panel_glyphs", "panel_icon_scale"]
 
@@ -30958,6 +31041,8 @@ func _apply_look_live(changed: Array) -> void:
 		_apply_draw_cap()
 	if "shadows" in changed:
 		_apply_shadows()
+	if "smooth_text" in changed:
+		SmoothText.set_smooth(str(settings.smooth_text) == "on")
 	if "popup_dissolve" in changed:
 		BuildingInfoPopup.dissolve_on = str(settings.popup_dissolve) != "off"
 	if "smoke_blend" in changed:

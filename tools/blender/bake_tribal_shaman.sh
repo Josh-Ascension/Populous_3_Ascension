@@ -4,9 +4,8 @@
 #   tools/blender/bake_tribal_shaman.sh red [/path/to/shamans_v1]
 # Inputs are the gitignored Meshy files: shamans_v1/retargeted/shaman_<tribe>.glb
 # (tools/blender/retarget_shamans.sh: 50 actions, hand weights repaired) and
-# shamans_v1/staff_<tribe>.glb. There is no Meshy blue staff yet: blue holds the
-# cinematic shaman's (ascension_data/models/shaman_staff.glb) until a
-# shamans_v1/staff_blue.glb exists, which this picks up with no other change.
+# shamans_v1/staff_<tribe>.glb. Blue's is ours, modelled from the intro film:
+# tools/blender/make_blue_staff.py writes staff_blue.glb.
 # Step 1 (prep_shaman_staff.py) decimates and bakes the staff and puts it in her
 # right fist; step 2 is the brave's VAT baker with the shaman's clips.
 #   ONLY-style env: PREVIEW=sheet.png adds a contact sheet; STAFF=<glb> overrides
@@ -32,17 +31,16 @@ mkdir -p "$TMP"
 G=$V1/retargeted/shaman_$T.glb
 if [ -z "$STAFF" ]; then
 	STAFF=$V1/staff_$T.glb
-	[ -f "$STAFF" ] || STAFF=$REPO/ascension_data/models/shaman_staff.glb
+	if [ "$T" = blue ] && [ ! -f "$STAFF" ]; then
+		"$BLENDER" -b --factory-startup --python-exit-code 1 --python "$REPO/tools/blender/make_blue_staff.py" -- "$STAFF"
+	fi
 fi
 # The staff's fit (docs/ascension/units.md "Holding the staff clear"): 0.76 of her
 # height (its head stays below her headdress), her staff arm swung out from the
 # torso at least 25 degrees and as much more as it takes (to 65) to keep the staff
-# 3 cm clear of her body sample by sample; blue's placeholder staff, whose whole
-# upper half is one big hand glyph, has its head shrunk to 0.7. PREP_FLAGS (even
-# empty) replaces these.
+# 3 cm clear of her body sample by sample. PREP_FLAGS (even empty) replaces these.
 if [ -z "${PREP_FLAGS+x}" ]; then
 	PREP_FLAGS="--staff-height 0.76 --abduct 25 --abduct-clear 3 --abduct-max 65 --lean-max 48"
-	[ "$T" = blue ] && PREP_FLAGS="$PREP_FLAGS --head-scale 0.7"
 fi
 RIG=$TMP/shaman_${T}_staff.glb
 ATLAS=$TMP/shaman_${T}_atlas.png
@@ -51,11 +49,11 @@ ATLAS=$TMP/shaman_${T}_atlas.png
 	--out-rig "$RIG" --out-albedo "$ATLAS" $PREP_FLAGS
 "$BLENDER" -b --factory-startup --python-exit-code 1 --python "$REPO/tools/blender/bake_unit_vat.py" -- \
 	--unit "shaman_$T" --rig "$RIG" --upright "$RIG.json" --no-mask \
-	--clip "stand=$G#Idle+upright" \
-	--clip "walk=$G#Walk+upright" \
-	--clip "run=$G#Run+upright" \
+	--clip "stand=$G#mx_shaman_idle+idle=4.15+feet%40+upright" \
+	--clip "walk=$G#Walk+feet+upright" \
+	--clip "run=$G#Run+feet+upright" \
 	--clip "cast=$G#sm_cast@0-62+feet+upright+armsout+hop=0.28%48!once" \
-	--clip "pray=$G#sm_pray+ground%16+upright!once" \
+	--clip "pray=$G#sm_pray+knees%16+upright!once" \
 	--clip "punch=$G#mx_punch%10!once" \
 	--clip "kick=$G#mx_kick%10!once" \
 	--clip "electric=$G#mx_electrocuted@1-80%10" \

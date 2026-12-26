@@ -160,6 +160,11 @@ const WIND_Z := 1125.0   # world units per second, ( 9/8) * 1000
 # The software build has no wind. `--gfx sky_art=sky0` selects its sheet, and
 # with it the static sky, so the two stay faithful to their own builds.
 var wind := true
+# OURS (sky_depth=volume): the sheet turns WITH the camera, not half as far, and
+# starts at the map's own origin. A cloud then keeps its compass direction and its
+# place over the land, as a solid thing must, and its sunlit side stays its
+# sunlit side while the view orbits. False is the engine's sky.
+var anchored := false
 
 
 # One frame of 0x4dc710. `cell` is the camera focus in grid cells, `bearing` in
@@ -178,6 +183,10 @@ func advance(cell: Vector2, bearing: float, dt: float = 0.0) -> void:
 		_last_ang = ang
 		_last_x = x
 		_last_z = z
+		if anchored:
+			angle = ang
+			acc_u = x
+			acc_v = z
 		return
 	var d_ang := _wrap_pm(ang - _last_ang, TURN)
 	var dx := _wrap_pm(x - _last_x, 65536.0)
@@ -190,6 +199,9 @@ func advance(cell: Vector2, bearing: float, dt: float = 0.0) -> void:
 	if wind:
 		dx -= WIND_X * dt
 		dz -= WIND_Z * dt
+	if anchored:
+		angle = ang
+		d_ang = 0.0
 	# The translation is rotated by (sky bearing - camera bearing) before it is
 	# accumulated, so the clouds stay put over the ground while the sky's own
 	# frame turns underneath them.
@@ -204,18 +216,43 @@ func advance(cell: Vector2, bearing: float, dt: float = 0.0) -> void:
 # sky_backdrop.gdshader "BUILD-TIME SPECIALISATION". `defines_for` names what
 # a built sky can never reach; `specialised` returns the base shader with
 # those #defines injected (cached per set, like TerrainMaterial.specialised).
+const CloudLook = preload("res://render/CloudLook.gd")
 const SHADER = preload("res://render/sky_backdrop.gdshader")
 static var _specialised := {}
 
 
-static func defines_for(lens_mesh: bool, style_mask: int, cloud_mode: int) -> PackedStringArray:
+static func defines_for(lens_mesh: bool, style_mask: int, cloud_mode: int,
+		depth: bool = false, volume: bool = false) -> PackedStringArray:
 	var d := PackedStringArray()
 	if style_mask == 0:
 		d.append("SKY_NO_STYLES")
 	if cloud_mode == 0:
 		d.append("SKY_NO_CLOUDS")
 	d.append("SKY_ONLY_MESH" if lens_mesh else "SKY_ONLY_PLANE")
+	# Settings.sky_depth: a thickness for the `lit` clouds (the one style it is
+	# written for). Compiled in, so with the key off the shader is unchanged.
+	if depth and cloud_mode == CloudLook.MODES["lit"]:
+		d.append("SKY_DEPTH")
+		# sky_depth=volume: SKY_DEPTH's helpers, and the ray-marched slab.
+		if volume:
+			d.append(VOLUME)
 	return d
+
+
+# --- the volumetric clouds (sky_depth=volume, render/sky_volume.gdshaderinc) ---
+# Spliced into the shader's text for that one variant, NOT written into
+# sky_backdrop.gdshader behind an #ifdef: every other sky keeps the text, and so
+# the compiled shader and its cache entry, that it had.
+const VOLUME := "SKY_VOLUME"
+const VOLUME_INC := "#include \"res://render/sky_volume.gdshaderinc\"\n\n"
+const VOLUME_AT := "void sky() {"
+const VOLUME_CALL := "col = clouds_deep(col, a, b, hz);"
+const VOLUME_NEW := "col = clouds_volume(col, a, b, hz);"
+
+
+static func volume_code(code: String) -> String:
+	assert(code.count(VOLUME_AT) == 1 and code.count(VOLUME_CALL) == 1)
+	return code.replace(VOLUME_CALL, VOLUME_NEW).replace(VOLUME_AT, VOLUME_INC + VOLUME_AT)
 
 
 static func specialised(defines: PackedStringArray) -> Shader:
@@ -231,7 +268,8 @@ static func specialised(defines: PackedStringArray) -> Shader:
 	for name in defines:
 		inject += "\n#define " + name
 	var sh := Shader.new()
-	sh.code = code.substr(0, at) + inject + code.substr(at)
+	var text := code.substr(0, at) + inject + code.substr(at)
+	sh.code = volume_code(text) if VOLUME in defines else text
 	_specialised[key] = sh
 	return sh
 

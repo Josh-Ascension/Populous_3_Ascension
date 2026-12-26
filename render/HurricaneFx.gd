@@ -7,6 +7,12 @@ extends Node3D
 #
 # RENDER ONLY: it reads the sim's storm record and never writes it.
 #
+# THE CLOUD is one of several looks (Settings.hurricane_clouds). The Ascension
+# default, "volume", is one ray-walked cloud with depth plus a rain curtain and a
+# ground shadow (hurricane_storm / hurricane_curtain.gdshader, `_add_volume`;
+# docs/ascension/hurricane.md). The deck and the wall below are the flat look
+# ("deck", and spell_clouds = original):
+#
 #   the deck    - two annular cloud layers with spiral rain bands, a dense ring
 #                 over the eyewall and a clear eye, turning counter-clockwise
 #                 with differential rotation (render/hurricane_clouds.gdshader);
@@ -37,6 +43,9 @@ const GlobeMesh = preload("res://render/GlobeMesh.gd")
 const PARTICLES := preload("res://render/hurricane_particles.gdshader")
 const DRAW := preload("res://render/hurricane_draw.gdshader")
 const CLOUDS := preload("res://render/hurricane_clouds.gdshader")
+const STORM := preload("res://render/hurricane_storm.gdshader")
+const CURTAIN := preload("res://render/hurricane_curtain.gdshader")
+const NOISE_PNG := "res://ascension_data/vfx/hurricane_noise.png"
 const SpellCloud = preload("res://render/SpellCloud.gd")
 const GradeDirector = preload("res://render/GradeDirector.gd")
 
@@ -46,6 +55,19 @@ const R_OUT := 9.0         # sim R_OUT / 512
 const R_RAIN := 8.0        # sim RAIN_R / 512
 const DECK_H := 4.4        # wu above sea level (altitude 1024 = 4 wu)
 const DECK2_H := 5.0
+# The VOLUME look (Settings.hurricane_clouds = volume): the cloud's floor and the
+# eyewall's top. The floor stands above any land the game can make (4 wu).
+const VOL_H0 := 4.3
+const VOL_H1 := 5.7
+const VOL_R := 10.0         # the drum: the trailing rim reaches past the wind's edge
+# HOW SOLID THE CLOUD LOOKS, 0..1: the opacity of its brightest crests; hollows and
+# the middle of the disc get as little as a seventh of it. The one number to tune
+# so that play under the storm can be followed.
+const CLOUD_OPACITY := 0.46
+const CURTAIN_OPACITY := 0.35
+const VOL_RAIN_N := 0.75    # share of the rain and debris particles it draws: the curtain
+const VOL_DEBRIS_N := 0.55  # carries the mass of the rain, and debris is an accent
+const VOL_SHADOW := 0.35
 const HMAP_N := 21         # height texture, cells across
 const RAIN_N := 6000
 const DUST_N := 900
@@ -94,6 +116,10 @@ var _sc: Node3D = null
 var _sc2: Node3D = null    # the calm storm's tower (Settings.thunder_clouds); _sc is its deck
 var _old_clouds: Array = []   # [MeshInstance3D, hidden by the debug env]
 var _sc_style := ""        # the hurricane cloud look _sc was built as (SpellCloud.hurricane_style)
+var _vol: Array = []       # the volume look's meshes: [MeshInstance3D, hidden by the debug env]
+var _vmats: Array = []     # ...and their materials (the drum first, then the curtain)
+var _vol_on := false
+static var _noise: ImageTexture = null
 var _alt := Callable()     # the last ground callable, handed to a rebuilt cloud
 
 
@@ -165,6 +191,8 @@ func _ready() -> void:
 			var hidden := hide.has("deck" if part == 0 else "wall")
 			c.visible = not hidden
 			_old_clouds.append([c, hidden])
+	if not calm:
+		_add_volume(hide.has("deck"), hide.has("wall"))
 
 
 func _exit_tree() -> void:
@@ -297,6 +325,113 @@ func _add_wall() -> void:
 	_cmats.append(sm)
 
 
+# --- the volume look ---------------------------------------------------------
+static func _noise_tex() -> ImageTexture:
+	if _noise == null:
+		var img := Image.load_from_file(NOISE_PNG)
+		if img == null:
+			push_error("HurricaneFx: no " + NOISE_PNG)
+			img = Image.create(4, 4, false, Image.FORMAT_RGBA8)
+			img.fill(Color(0.5, 0.5, 0.5, 0.5))
+		img.generate_mipmaps()
+		_noise = ImageTexture.create_from_image(img)
+	return _noise
+
+
+# The closed drum the storm shader walks through, faces outward.
+func _drum(r: float, y0: float, y1: float, rings: int, segs: int) -> ArrayMesh:
+	var v := PackedVector3Array()
+	var idx := PackedInt32Array()
+	for y: float in [y0, y1]:
+		for i in range(rings + 1):
+			var rr := r * float(i) / rings
+			for j in range(segs):
+				var a := TAU * float(j) / segs
+				v.append(Vector3(cos(a) * rr, y, sin(a) * rr))
+	var top := (rings + 1) * segs
+	for i in range(rings):
+		for j in range(segs):
+			var a := i * segs + j
+			var b := i * segs + (j + 1) % segs
+			# Godot's front faces are clockwise.
+			idx.append_array([a, b, a + segs, b, b + segs, a + segs])
+			idx.append_array([top + a, top + a + segs, top + b, top + b, top + a + segs, top + b + segs])
+	for j in range(segs):
+		var a := rings * segs + j
+		var b := rings * segs + (j + 1) % segs
+		idx.append_array([a, b, top + a, b, top + b, top + a])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_INDEX] = idx
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return m
+
+
+# A unit open cylinder (radius 1, y 0..1), UV.x once round counter-clockwise.
+func _tube(rows: int, segs: int) -> ArrayMesh:
+	var v := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var idx := PackedInt32Array()
+	for i in range(rows + 1):
+		for j in range(segs + 1):
+			var a := TAU * float(j) / segs
+			v.append(Vector3(cos(a), float(i) / rows, -sin(a)))
+			uv.append(Vector2(float(j) / segs, float(i) / rows))
+	for i in range(rows):
+		for j in range(segs):
+			var a := i * (segs + 1) + j
+			idx.append_array([a, a + 1, a + segs + 1, a + 1, a + segs + 2, a + segs + 1])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_TEX_UV] = uv
+	arr[Mesh.ARRAY_INDEX] = idx
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return m
+
+
+func _add_vol_mesh(mesh: Mesh, sh: Shader, prio: int, hidden: bool) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	m.set_shader_parameter("noise_tex", _noise_tex())
+	m.render_priority = prio
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.custom_aabb = AABB(Vector3(-VOL_R, 0.0, -VOL_R), Vector3(2.0 * VOL_R, VOL_H1, 2.0 * VOL_R))
+	mi.extra_cull_margin = 12.0
+	mi.visible = false
+	add_child(mi)
+	_vol.append([mi, hidden])
+	_vmats.append(m)
+	return m
+
+
+func _add_volume(hide_deck: bool, hide_wall: bool) -> void:
+	var d := _add_vol_mesh(_drum(VOL_R, VOL_H0, VOL_H1, 1, 48), STORM, 3, hide_deck)
+	for k: Array in [["r_wall", r_wall], ["r_out", r_out], ["r_drum", VOL_R],
+			["h0", VOL_H0], ["h1", VOL_H1], ["opacity", CLOUD_OPACITY]]:
+		d.set_shader_parameter(k[0], k[1])
+	# The rain shaft under the eyewall.
+	var m := _add_vol_mesh(_tube(6, 48), CURTAIN, 0, hide_wall)
+	m.set_shader_parameter("opacity", CURTAIN_OPACITY)
+	m.set_shader_parameter("hmap", _hmap_tex)
+	m.set_shader_parameter("hmap_n", float(HMAP_N))
+
+
+# Swap the volume look in or out: the particles' look goes with it.
+func _set_volume(on: bool) -> void:
+	_vol_on = on
+	for v in _vol:
+		(v[0] as MeshInstance3D).visible = on and not bool(v[1])
+	for m: ShaderMaterial in _pmats + _dmats:
+		m.set_shader_parameter("fine", 1.0 if on else 0.0)
+
+
 # --- Main's calls ------------------------------------------------------------
 # The eye in grid cells (fx convention), the sim's intensity 0..1, the storm's
 # age in seconds.
@@ -334,6 +469,9 @@ func strike(fx: float, fy: float, ground_h: float) -> void:
 		_sc.flash(1.0, fx, fy)
 	if _sc2 != null:
 		_sc2.flash(1.0, fx, fy)
+	if not _vmats.is_empty():
+		_vmats[0].set_shader_parameter("flash_pos", Vector3(GlobeMesh.wrap_deltaf(cx, fx),
+			VOL_H0 + 1.0, -GlobeMesh.wrap_deltaf(cy, fy)))
 	var d := Vector2(GlobeMesh.wrap_deltaf(cx, fx), GlobeMesh.wrap_deltaf(cy, fy))
 	# From above the upper deck (or well above a hilltop that reaches it).
 	var top := Vector3(d.x, maxf(DECK2_H + 2.0, ground_h + 4.0), -d.y)
@@ -442,9 +580,9 @@ func _process(delta: float) -> void:
 	var dx := GlobeMesh.wrap_deltaf(GlobeMesh.origin.x, cx)
 	var dy := GlobeMesh.wrap_deltaf(GlobeMesh.origin.y, cy)
 	position = Vector3(GlobeMesh.origin.x + dx, 0.0, -(GlobeMesh.origin.y + dy))
-	_rain.amount_ratio = clampf(_shown * 1.15, 0.0, 1.0)
+	_rain.amount_ratio = clampf(_shown * 1.15, 0.0, 1.0) * (VOL_RAIN_N if _vol_on else 1.0)
 	_dust.amount_ratio = clampf(_shown, 0.0, 1.0)
-	_debris.amount_ratio = clampf(_shown * 1.3 - 0.3, 0.0, 1.0)
+	_debris.amount_ratio = clampf(_shown * 1.3 - 0.3, 0.0, 1.0) * (VOL_DEBRIS_N if _vol_on else 1.0)
 	_apply_uniforms()
 	_drive_clouds()
 	for b in _bolts.duplicate():
@@ -485,11 +623,20 @@ static func _is_winds(style: String) -> bool:
 # "deck" (the Ascension default since 2026-11-20, and the only row choice): the
 # original spiral deck and eyewall cone alone, no cumulus. The cloud node is still
 # built (every caller expects one) but never shown.
+# "volume" (the Ascension default): the storm as one cloud with depth
+# (hurricane_storm.gdshader), a rain curtain under it and its shadow on the land.
+# The cloud node beside it carries only that shadow.
+static func _is_volume(style: String) -> bool:
+	return style == "volume"
+
+
 static func _is_deck_only(style: String) -> bool:
 	return style == "deck"
 
 
 func _make_hurricane_cloud(style: String) -> Node3D:
+	if _is_volume(style):
+		return SpellCloud.hurricane_shadow(r_eye, r_out, VOL_SHADOW)
 	if _is_deck_only(style):
 		var n: Node3D = SpellCloud.hurricane_winds(r_eye, r_wall, r_out, 1)
 		n.set("hidden", true)
@@ -505,6 +652,9 @@ func _make_hurricane_cloud(style: String) -> Node3D:
 # eased strength and age (so the churn is the storm's own clock).
 func _drive_clouds() -> void:
 	var asc: bool = SpellCloud.enabled
+	var vol: bool = asc and not calm and _is_volume(_sc_style)
+	if vol != _vol_on:
+		_set_volume(vol)
 	for o in _old_clouds:
 		if is_instance_valid(o[0]):
 			# The hurricane keeps its spiral deck UNDER the puffs in the Ascension
@@ -517,13 +667,16 @@ func _drive_clouds() -> void:
 				and part == (0 if SpellCloud.hurricane_puffs else 1)
 			if asc and not calm and _is_winds(_sc_style):
 				keep = true      # winds: the whole original (deck and cone)
+			if vol:
+				keep = false
 			(o[0] as MeshInstance3D).visible = ((not asc) or keep) and not bool(o[1])
 	if _sc != null and not calm:
 		var want := _want_style()
 		if want != _sc_style:
-			# puffs/bands <-> a storm look, or one storm look -> another: rebuild
-			# (puffs <-> bands is the one built pair that only flips visibility).
-			var rebuild := _is_storm(want) or _is_storm(_sc_style)
+			# Every look but one is its own cloud node: rebuild (puffs <-> bands is
+			# the one built pair that only flips visibility).
+			var pair := ["puffs", "bands"]
+			var rebuild := not (want in pair and _sc_style in pair)
 			_sc_style = want
 			if rebuild:
 				_sc.queue_free()
@@ -547,7 +700,7 @@ func _apply_uniforms() -> void:
 	var fwd := Vector2(f.x, -f.y)
 	var right := Vector2(f.y, f.x)
 	var fl := _flash * (1.0 if fmod(_flash * 9.0, 1.0) > 0.35 else 0.4)
-	for m: ShaderMaterial in _dmats + _cmats:
+	for m: ShaderMaterial in _dmats + _cmats + _vmats:
 		m.set_shader_parameter("curve_k", GlobeMesh.curve_k if GlobeMesh.flat else 0.0)
 		m.set_shader_parameter("curve_focus", focus)
 		m.set_shader_parameter("curve_fwd_w", fwd)
@@ -559,7 +712,9 @@ func _apply_uniforms() -> void:
 	for m: ShaderMaterial in _cmats:
 		m.set_shader_parameter("strength", _shown * deck_k)
 		m.set_shader_parameter("age", age)
-	for m: ShaderMaterial in _pmats:
+	for m: ShaderMaterial in _vmats:
+		m.set_shader_parameter("age", age)
+	for m: ShaderMaterial in _pmats + _vmats:
 		m.set_shader_parameter("strength", _shown)
 		m.set_shader_parameter("hmap_origin", _hmap_origin)
 

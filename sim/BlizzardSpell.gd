@@ -255,7 +255,7 @@ func _people(h: Dictionary, k: int, hit: bool) -> void:
 		return
 	var dmg := DAMAGE * k / 256
 	for c in _disk_cells(h):
-		for p in people.at_cell(c.x, c.y):
+		for p in people.on_map_at(c.x, c.y):
 			if spared(h, p):
 				continue
 			var px := int(p.get("px", int(p["gx"]) * 512 + 256))

@@ -14,6 +14,7 @@ render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabl
 
 uniform int kind = 0;
 uniform float flash = 0.0;
+uniform float fine = 0.0;      // 1 = the volume look: hair-thin rain, leaf-shaped chips
 uniform float curve_k = 0.0;
 uniform vec2 curve_focus = vec2(0.0);
 uniform vec2 curve_right_w = vec2(1.0, 0.0);
@@ -47,6 +48,14 @@ void vertex() {
 		vec3 axn = ax / l;
 		vec3 side = cross(axn, to_cam);
 		side = length(side) < 1e-3 ? INV_VIEW_MATRIX[0].xyz : normalize(side);
+		if (kind == 0 && fine > 0.5) {
+			// Never thinner than a pixel: a thinner streak fades instead of
+			// breaking up, so far rain is a veil and near rain is fine lines.
+			float px = distance(CAMERA_POSITION_WORLD, c) * 2.0
+				/ (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y) * 1.5;
+			COLOR.a *= min(1.0, wid / px);
+			wid = max(wid, px);
+		}
 		wp = c + side * VERTEX.x * wid + ax * VERTEX.y;
 	}
 	POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(wp, 1.0);
@@ -68,7 +77,8 @@ void fragment() {
 		a *= (1.0 - smoothstep(0.15, 1.0, d));
 	} else {
 		vec2 q = abs(v_uv * 2.0 - 1.0);
-		a *= 1.0 - smoothstep(0.75, 1.0, max(q.x, q.y));
+		float leaf = q.y * q.y + 5.0 * q.x * q.x;    // a pointed sliver
+		a *= 1.0 - (fine > 0.5 ? smoothstep(0.6, 1.0, leaf) : smoothstep(0.75, 1.0, max(q.x, q.y)));
 	}
 	ALBEDO = rgb * (1.0 + flash * 1.2);
 	ALPHA = clamp(a, 0.0, 1.0);

@@ -91,6 +91,7 @@ const BuildInfoScript = preload("res://BuildInfo.gd")   # OURS: the build id lab
 
 signal chosen(action: String)
 signal intro_finished
+signal edition_picked(edition: String)     # OURS: ui/TitleExtras.gd
 
 const PM = preload("res://ui/PauseMenu.gd")
 const BitmapFont = preload("res://ui/BitmapFont.gd")
@@ -101,6 +102,7 @@ const IntroFmv = preload("res://ui/IntroFmv.gd")
 const RollingDemo = preload("res://ui/RollingDemo.gd")
 const LoadingScreen = preload("res://ui/LoadingScreen.gd")
 const EditionPrompt = preload("res://ui/EditionPrompt.gd")   # OURS (rule 5)
+const TitleExtras = preload("res://ui/TitleExtras.gd")       # OURS: the corner switch
 
 const FE_PATH := "res://gamedata/frontend.json"
 const ART_DIR := "res://gamedata/fe_art/"
@@ -245,6 +247,7 @@ var settings = null
 # campaign or the UW Load list opens a slot — false when that campaign was started under the other edition, in
 # which case Main has put up ui/EditionPrompt.gd and the menu stays as it was.
 var load_guard := Callable()
+var _extras = null                    # OURS: ui/TitleExtras.gd
 var debug_menu = null                 # OURS: Main's DebugMenu, from Options
 var options = null                    # ui/OptionsModel.gd: menu 13's values
 var _fe := {}
@@ -271,6 +274,7 @@ var _vp: SubViewport
 var _bg: ColorRect
 var _fg: Control
 var _view: TextureRect
+var _text: Control               # smooth lettering, over the frame
 var _mat: ShaderMaterial
 var _maps: Array = []                 # 3 x Image (R = level, A = present)
 var _map_tex: Array = []
@@ -701,6 +705,27 @@ func _add_build_label() -> void:
 	add_child(l)
 
 
+# OURS: the edition switch and the Debug menu link (ui/TitleExtras.gd), an overlay
+# in the corner of the main menu. No faithful menu gains an item.
+func _add_extras() -> void:
+	if settings == null or not TitleExtras.wanted(LaunchArgs.user_args()):
+		return
+	_extras = TitleExtras.new()
+	_extras.edition = String(settings.edition)
+	_extras.visible = false
+	_extras.edition_picked.connect(func(ed: String) -> void: edition_picked.emit(ed))
+	_extras.debug_asked.connect(func() -> void:
+		if debug_menu != null and not debug_menu.visible:
+			debug_menu.toggle())
+	add_child(_extras)
+
+
+func _show_extras() -> void:
+	if _extras != null:
+		_extras.visible = _menu == 0 and not uw and _intro == null and _loading == null \
+			and not (debug_menu != null and debug_menu.visible) and not EditionPrompt.is_up()
+
+
 func _exit_tree() -> void:
 	Input.set_custom_mouse_cursor(null)
 	if Input.mouse_mode == Input.MOUSE_MODE_HIDDEN:
@@ -736,7 +761,13 @@ func _build_viewport() -> void:
 	_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_view)
+	_text = Control.new()
+	_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_text.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_text.draw.connect(_draw_text)
+	_view.add_child(_text)
 	_add_build_label()
+	_add_extras()
 	for k in range(3):
 		var img := Image.create(W, H, false, Image.FORMAT_RGBA8)
 		_maps.append(img)
@@ -1593,6 +1624,7 @@ func _list_key_row(dir: int) -> void:
 # ---- per frame --------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	_show_extras()
 	if _intro != null:
 		return
 	var ms := delta * 1000.0
@@ -1980,10 +2012,10 @@ func _draw_fg() -> void:
 			_fg.draw_texture_rect_region(_slider_tex, Rect2(kat, kr.size), Rect2(kr))
 	# UW: the text and the logo are in the composite's `over` map, under the
 	# glow (_update_over); only the sliders and our list bar stay up here.
-	for c in ([] if uw else _cmds):
-		var f = BitmapFont.load_font(FONT_DIR, int(c["font"]), "fe")
-		if f != null:
-			f.draw(_fg, Vector2(int(c["x"]), int(c["y"])), String(c["text"]), 1.0)
+	# Smooth lettering is drawn over the scaled frame instead (_draw_text).
+	if not uw and not BitmapFont.smooth_on:
+		_draw_cmds(_fg, 1.0)
+	_text.queue_redraw()
 	var bar := _bar_rects()
 	if not bar.is_empty():
 		var thumb: Rect2 = bar["thumb"]
@@ -2000,6 +2032,22 @@ func _draw_fg() -> void:
 				Rect2(at + Vector2i(r0.size.x, 0), r1.size), Rect2(r1))
 
 
+func _draw_cmds(on: Control, s: float) -> void:
+	for c in _cmds:
+		var f = BitmapFont.load_font(FONT_DIR, int(c["font"]), "fe")
+		if f != null:
+			f.draw(on, Vector2(int(c["x"]), int(c["y"])) * s, String(c["text"]), s)
+
+
+# OURS (`smooth_text`): the frame is 640x480 whatever the window is, so smooth
+# lettering drawn inside it would be shrunk and enlarged again. It goes on top,
+# at the window's own resolution and the same places. Nothing the frame draws
+# after the text (the logo, a list's bar) ever overlaps it.
+func _draw_text() -> void:
+	if not uw and BitmapFont.smooth_on:
+		_draw_cmds(_text, _view.size.x / float(W))
+
+
 # ---- presentation ---------------------------------------------------------
 
 # The 640x480 frame, scaled to fit the window (the display mode switching under
@@ -2010,6 +2058,8 @@ func _fit() -> void:
 	var sz := Vector2(W, H) * s
 	_view.position = ((vs - sz) * 0.5).floor()
 	_view.size = sz.floor()
+	_text.size = _view.size
+	_text.queue_redraw()
 	var smooth := settings == null or bool(settings.get("title_smooth"))
 	_view.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR if smooth \
 		else CanvasItem.TEXTURE_FILTER_NEAREST

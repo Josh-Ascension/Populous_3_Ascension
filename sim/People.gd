@@ -794,6 +794,24 @@ func at_cell(gx: int, gy: int) -> Array:
 	return (_cells.get(cell_key(gx, gy), []) as Array).duplicate()
 
 
+# OFF THE MAP: inside a building that hides him. FUN_004d80e0 mode 0 takes a
+# man who goes into a hut or a training building out of his cell's thing list
+# (FUN_004ee4f0, guard-tower.md 2.2), so no scan of a cell ever meets him. Two
+# people carry the inside bit (+0x0c & 0x800000) and STAY linked: a guard
+# tower's man (moved to the marker) and a vehicle yard's worker (mode 3).
+# Our cell index keeps the hidden ones, so an effect that walks the cells must
+# leave them out: a Tornado that took one left him alive with nothing drawn,
+# impossible to find, and the enemy tribe could never be finished off.
+static func off_map(p: Dictionary) -> bool:
+	return (int(p.get("flags", 0)) & Person.FLAG_IN_BUILDING) != 0 \
+		and not p.has("tower") and not p.has("yard")
+
+
+# at_cell() as the engine's cell list has it: without the people off the map.
+func on_map_at(gx: int, gy: int) -> Array:
+	return at_cell(gx, gy).filter(func(p: Dictionary) -> bool: return not off_map(p))
+
+
 # The cell's OWN list — not a copy — or null when nobody is there. For hot
 # read-only scans (Combat.search, the preacher's scan), which walk a
 # (2k+1)^2 block of mostly empty cells: at_cell() allocates a fresh [] for an
@@ -892,6 +910,8 @@ func notify(flags: int, cx: int, cy: int, radius: int,
 		return 0
 	var marked := 0
 	for p in in_box(cx, cy, radius):
+		if off_map(p):
+			continue                 # not on the cell list this walks
 		p["flags"] = int(p["flags"]) | mask
 		if (flags & AREA_KILL) == 0:
 			continue
@@ -927,7 +947,7 @@ func erupt(cx: int, cy: int, back: int, span: int,
 	var killed := 0
 	for j in range(span):
 		for i in range(span):
-			for p in at_cell(cx - back + i, cy - back + j):
+			for p in on_map_at(cx - back + i, cy - back + j):
 				if spares(p, owner):
 					continue
 				p["flags"] = int(p["flags"]) | Person.FLAG_DIE

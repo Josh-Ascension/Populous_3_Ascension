@@ -207,8 +207,17 @@ out_img.save()
 # ----------------------------------------------------------------- model frame
 mw = mesh.matrix_world.copy()
 rest = np.array([tuple(mw @ v.co) for v in me0.vertices], dtype=np.float64)
-zmin = rest[:, 2].min()
-HEIGHT = rest[:, 2].max() - zmin
+HEIGHT = rest[:, 2].max() - rest[:, 2].min()
+# THE FLOOR is under the figure's own lowest point. A held staff (--upright; the atlas's
+# top-right corner, prep_shaman_staff.py) may hang below the feet in the rest pose and in a
+# kneel, and is no floor: it goes into the ground instead of holding the figure off it.
+stands = np.ones(NV, bool)
+if args.upright:
+    _uv = me0.uv_layers.active.data
+    for _l in me0.loops:
+        if _uv[_l.index].uv[0] > 0.751 and _uv[_l.index].uv[1] > 0.751:
+            stands[_l.vertex_index] = False
+zmin = rest[stands, 2].min()
 CX = 0.5 * (rest[:, 0].min() + rest[:, 0].max())
 CY = 0.5 * (rest[:, 1].min() + rest[:, 1].max())
 
@@ -262,6 +271,7 @@ clip_samples = {}  # clip name -> its own sample count (%N)
 clip_hop = {}  # clip name -> peak foot lift (body heights) of +hop=P
 FLOOR_CAP = 0.25  # +floor: the most air a thrown body keeps (body heights), see the modifier
 FLOOR_AIR_MARGIN = 0.08  # +floor: rise above the first sample that is not yet air
+clip_idle = {}  # clip name -> loop seconds of +idle=SECONDS
 clip_mods = {}  # clip name -> set of "kneel", "upright"
 UPRIGHT = json.load(open(args.upright)) if args.upright else None
 # --clip NAME=FILE[#ACTION][@F0-F1][+kneel][+ground][+inplace][%N][!once]:  (%N = N samples for this clip)
@@ -297,6 +307,11 @@ for spec in args.clip:
         # does not leave her standing above the ground
         clip_mods.setdefault(name, set()).add("feet")
         rest_s = rest_s.replace("+feet", "")
+    if "+knees" in rest_s:
+        # a KNEEL: the lowest vertex of her shins and feet, over the clip, goes to the floor. Her
+        # headdress and staff reach lower in the bow and would hold her knees off the ground.
+        clip_mods.setdefault(name, set()).add("knees")
+        rest_s = rest_s.replace("+knees", "")
     if "+inplace" in rest_s:
         # the hips' horizontal position held at the clip's first sample (a walk-up-and-bend such
         # as the fountain drink would otherwise leave the linear root-motion fit wandering)
@@ -319,6 +334,12 @@ for spec in args.clip:
         # and the landing stay grounded (needs +feet). Only ever adds height.
         clip_hop[name] = float(_mh.group(1))
         rest_s = rest_s.replace(_mh.group(0), "")
+    _mi = re.search(r"\+idle=([0-9.]+)", rest_s)
+    if _mi:
+        # +idle=SECONDS: the clip is ONE STILL POSE (its first frame), held for a loop of that
+        # length while she breathes and lifts and taps the held staff (idle_motion below)
+        clip_idle[name] = float(_mi.group(1))
+        rest_s = rest_s.replace(_mi.group(0), "")
     if "+stow" in rest_s:
         # --stow's props leave the hand and ride the spine / hip for this clip only (with
         # no --stow given the modifier does nothing, so the A/B bake is the same command)
@@ -351,6 +372,8 @@ for spec in args.clip:
     else:
         act = max(acts.values(), key=lambda a: a.frame_range[1] - a.frame_range[0])
     f0, f1 = rng if rng else tuple(act.frame_range)
+    if name in clip_idle:
+        f1, loop = f0 + 24.0 * clip_idle[name], True
     clips.append((name, act, f0, f1, loop, os.path.basename(path) + (("#" + aname) if aname else "")
                   + ("@%g-%g" % rng if rng else "")))
     if nsamp:
@@ -778,6 +801,61 @@ def adaptive_lean(ts, sample, abd):
     return [(best[1], best[2])] * len(ts)
 
 
+# ----------------------------------------------------------------- the standing idle (+idle)
+# OURS. The original's S_ANIM_SHAMEN_STAND keeps her body still, left hand on her hip, and
+# flicks the short stick in her right hand; with a tall staff that becomes a lift and a tap.
+IDLE_CHEST_DEG = 1.3          # the ribcage's pitch over a breath, either way
+IDLE_LOOK_DEG = 3.0           # the head's slow turn, either way
+IDLE_TAP = 0.030              # the staff's lift before a tap, body heights
+IDLE_TAPS = ((0.50, 0.16), (0.66, 0.13))     # (start, length) in shares of the loop
+_idle_drop = {}               # clip -> hand height change that stands the staff on the floor
+
+
+def turn_bone(bone, q3):
+    """Turn a pose bone about its own head by a world-space rotation."""
+    W = arm.matrix_world
+    pb = pbs[bone]
+    m = W @ pb.matrix
+    h = m.translation.copy()
+    pb.matrix = W.inverted() @ (Matrix.Translation(h) @ q3.to_4x4() @ Matrix.Translation(-h) @ m)
+    bpy.context.view_layer.update()
+
+
+def idle_breathe(u):
+    b = math.sin(2.0 * math.pi * u)
+    turn_bone("Spine02", Matrix.Rotation(math.radians(IDLE_CHEST_DEG * b), 3, 'X'))
+    look = math.radians(IDLE_LOOK_DEG) * math.sin(2.0 * math.pi * (u + 0.2))
+    turn_bone("Head", Matrix.Rotation(look, 3, 'Z')
+              @ Matrix.Rotation(math.radians(-0.8 * IDLE_CHEST_DEG * b), 3, 'X'))
+
+
+def idle_tap(u):
+    """The staff's lift at loop share u, body heights: an eased rise, then a quicker drop."""
+    for t0, n in IDLE_TAPS:
+        x = (u - t0) / n
+        if 0.0 < x < 1.0:
+            k = x / 0.62 if x < 0.62 else (1.0 - x) / 0.38
+            return IDLE_TAP * (k * k * (3.0 - 2.0 * k) if x < 0.62 else 1.0 - (1.0 - k) ** 2)
+    return 0.0
+
+
+def raise_hand(side, dz):
+    """Two-bone IK: the wrist moves straight up by dz, the elbow stays in its own plane."""
+    W = arm.matrix_world
+    sh, el, wr = [(W @ pbs[side + b].head).copy() for b in ("Arm", "ForeArm", "Hand")]
+    a, b = (el - sh).length, (wr - el).length
+    to = wr + Vector((0.0, 0.0, dz)) - sh
+    d = min(max(to.length, abs(a - b) * 1.01), (a + b) * 0.998)
+    ax = to.normalized()
+    pole = (el - sh) - ax * (el - sh).dot(ax)
+    pole.normalize()
+    along = (a * a - b * b + d * d) / (2.0 * d)
+    el2 = sh + ax * along + pole * math.sqrt(max(0.0, a * a - along * along))
+    turn_bone(side + "Arm", (el - sh).rotation_difference(el2 - sh).to_matrix())
+    e, w = [(W @ pbs[side + b].head).copy() for b in ("ForeArm", "Hand")]
+    turn_bone(side + "ForeArm", (w - e).rotation_difference(sh + ax * d - e).to_matrix())
+
+
 # ----------------------------------------------------------------- sample
 pos_rows, nrm_rows, meta = [], [], {}
 row = 0
@@ -789,12 +867,17 @@ for name, act, f0, f1, loop, src in clips:
         stow_apply(True)
     span = f1 - f0
     n = max(2, min(clip_samples.get(name, args.samples), int(round(span)) + (0 if loop else 1)))
+    idle = name in clip_idle
     # A loop samples [f0, f1) - its last frame IS its first; a one-shot [f0, f1].
     ts = [f0 + span * i / (n if loop else n - 1) for i in range(n)]
     hips_xy = []
     frames = []
     def _sample(tt, abd=None, lean=None):
-        scene.frame_set(int(math.floor(tt)), subframe=tt - math.floor(tt))
+        if idle:
+            scene.frame_set(int(round(f0)))
+            idle_breathe((tt - f0) / span)
+        else:
+            scene.frame_set(int(math.floor(tt)), subframe=tt - math.floor(tt))
         if "kneel" in clip_mods.get(name, ()):
             # Legs and hips from the KNEEL pose over the clip's upper body, then
             # the bow: Spine02 pitched forward about the character's left axis
@@ -837,6 +920,8 @@ for name, act, f0, f1, loop, src in clips:
             sb.matrix = W.inverted() @ (Matrix.Translation(sh_w) @ Matrix.Rotation(th, 4, 'Y')
                                         @ Matrix.Translation(-sh_w) @ m0)
             bpy.context.view_layer.update()
+        if idle and UPRIGHT:
+            raise_hand("Right", _idle_drop.get(name, 0.0) + idle_tap((tt - f0) / span) * HEIGHT)
         if UPRIGHT and UPRIGHT.get("grip"):
             # THE FIST (shaman_grip.py): the finger bones, which the retargeted clips
             # leave at rest, curl about the staff's axis as the hand carries it this
@@ -901,11 +986,24 @@ for name, act, f0, f1, loop, src in clips:
     if UPRIGHT and UPRIGHT.get("abduct") and UPRIGHT["abduct"].get("clear_cm") \
             and "upright" in clip_mods.get(name, ()) and "armsout" not in clip_mods.get(name, ()):
         _ang = adaptive_abduct(ts, _sample)
+        if idle:
+            _ang = [max(_ang)] * len(ts)      # one still pose: the arm must not swing under the tap
     _lean = [None] * len(ts)
     if UPRIGHT and UPRIGHT.get("lean") and UPRIGHT["abduct"].get("clear_cm") \
             and name in UPRIGHT["lean"].get("clips", []) and "upright" in clip_mods.get(name, ()) \
             and "armsout" not in clip_mods.get(name, ()):
         _lean = adaptive_lean(ts, _sample, _ang)
+    if idle and UPRIGHT:
+        # stand the staff's foot on the floor her feet are on, as far as her arm reaches
+        staff_masks()
+        for _ in range(3):
+            (co, _n), _h = _sample(ts[0], _ang[0], _lean[0])
+            gap = float(co[_staff_mask, 2].min() - co[_body_mask, 2].min())
+            _idle_drop[name] = _idle_drop.get(name, 0.0) - gap
+        (co, _n), _h = _sample(ts[0], _ang[0], _lean[0])
+        print("VAT_IDLE %s: hand moved %.1f cm to stand the staff, %.1f cm left" % (
+            name, _idle_drop[name] * 170.0 / HEIGHT,
+            float(co[_staff_mask, 2].min() - co[_body_mask, 2].min()) * 170.0 / HEIGHT))
     for _k, tt in enumerate(ts):
         _fr, _hp = _sample(tt, _ang[_k], _lean[_k])
         frames.append(_fr)
@@ -947,10 +1045,18 @@ for name, act, f0, f1, loop, src in clips:
             name, _k0, _k1, len(_fl), _pk,
             " ".join("%.3f" % v for v in _fl[_a:_b + 1]), " ".join("%.3f" % (_fl[_k] + _ex[_k]) for _k in range(max(0, _a), min(len(_fl) - 1, _b) + 1)), max(0, _a)))
     if "ground" in clip_mods.get(name, ()):
-        lift = min(float(co[:, 2].min()) for co, nr in frames) - zmin
+        lift = min(float(co[stands, 2].min()) for co, nr in frames) - zmin
         for co, nr in frames:
             co[:, 2] -= lift
         print("VAT_GROUND %s lifted by %.3f heights" % (name, lift / HEIGHT))
+    if "knees" in clip_mods.get(name, ()):
+        _kg = {g.index for g in mesh.vertex_groups
+               if g.name.endswith(("LeftLeg", "RightLeg", "Foot", "ToeBase", "Toe_End"))}
+        _ki = np.array([sum(g.weight for g in v.groups if g.group in _kg) > 0.5 for v in mesh.data.vertices])
+        lift = min(float(co[_ki, 2].min()) for co, nr in frames) - zmin
+        for co, nr in frames:
+            co[:, 2] -= lift
+        print("VAT_GROUND %s by knees (%d vertices) lifted by %.3f heights" % (name, _ki.sum(), lift / HEIGHT))
     if "floor" in clip_mods.get(name, ()):
         # every sample's own lowest vertex goes to the rest pose's floor, except the AIR a thrown body
         # has: how far a sample's lowest vertex rises above the clip's FIRST sample (a standing man

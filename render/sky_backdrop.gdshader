@@ -392,7 +392,8 @@ vec4 mesh_layer(sampler2D tex, vec2 u0, vec2 u1, vec2 u2, int t, vec3 w, float f
 // branch skips work but the compiled shader still carries it. Main compiles
 // out what the built sky can never reach - SKY_NO_STYLES (style_mask 0),
 // SKY_NO_CLOUDS (cloud_mode 0), SKY_ONLY_MESH / SKY_ONLY_PLANE (the lens that
-// is not in use). With no defines this file is the whole shader. Every one is
+// is not in use) - and compiles IN what a key asks for: SKY_DEPTH (sky_depth on
+// with the `lit` clouds). With no defines this file is the whole shader. Every one is
 // pixel-identical to the branch it replaces.
 uniform int style_mask = 0;
 uniform vec3 sun_px = vec3(0.5, 0.3, 0.0);   // x frac, y frac of screen, visibility 0..1
@@ -589,6 +590,110 @@ vec3 clouds_lit(vec3 col, float a, float b, float thin, vec3 hz, float aerial) {
 	return mix(col, mix(cc, hz, aerial * 0.5), d * thin);
 }
 
+#ifdef SKY_DEPTH
+// ---------------------------------------------------------------------------
+// SKY DEPTH (ours; Settings.sky_depth, docs/ascension/README.md "Sky depth").
+// Style 2's clouds given a thickness. The plane is a ceiling at one height; a
+// layer k times as high meets the same view ray k times as far along it, so
+// sampling the SAME cloud field at a few heights shows a cloud's side as well
+// as its base, and the two slide against each other as the camera moves. The
+// field says how tall the cloud stands over each point of the plane (DEEP_RISE):
+// a ray that enters at the base sees the dark underside, one that enters
+// higher up sees the lit flank. Front to back, DEEP_STEPS samples, no loop
+// over distance. Compiled in only when the key is on (SkyBackdrop.defines_for).
+uniform vec3 cloud_shade = vec3(0.45, 0.50, 0.60);   // CloudLook.shades_of
+uniform vec3 cloud_mid = vec3(0.74, 0.76, 0.82);
+uniform vec2 cloud_sun = vec2(0.6216, 0.7833);        // toward the scene's sun, sheet space
+uniform float cloud_back = 0.0;      // 1 = the camera looks at the sun, -1 = away from it
+const int DEEP_STEPS = 4;
+const float DEEP_THICK = 0.26;       // the tallest cloud, as a share of the ceiling's height
+const float DEEP_RISE = 0.24;        // how much denser the field must be at the full height
+
+// cfbm whose finer octaves fade out as they shrink under a pixel: far clouds
+// go smooth instead of shimmering. `fw` = lattice units per pixel.
+float dfbm3(vec2 p, float fw) {
+	float v = 0.5 * cnoise(p);
+	p = CLOUD_OCT * p + vec2(11.3, 4.7);
+	v += 0.25 * mix(cnoise(p), 0.5, smoothstep(0.25, 0.8, fw * 2.0));
+	p = CLOUD_OCT * p + vec2(11.3, 4.7);
+	return v + 0.125 * mix(cnoise(p), 0.5, smoothstep(0.25, 0.8, fw * 4.0));
+}
+
+// The cloud's colour at a light level 0..1: shade, the theme's own cloud
+// colour, lit. Three stops keep the painted hue in the middle tones.
+vec3 deep_tone(float l) {
+	return l < 0.5 ? mix(cloud_shade, cloud_mid, l * 2.0) : mix(cloud_mid, cloud_lit, l * 2.0 - 1.0);
+}
+
+vec3 clouds_deep(vec3 col, float a, float b, vec3 hz) {
+	float d = dome_d(a, b);
+	float p = PLANE_Z / max(PLANE_Z - d, 26.0);
+	// the view ray along the plane, in sheet units per unit of height
+	float lat = a * p * 0.5;
+	float fwd = p * 256.0;
+	vec2 ray = vec2(lat * sky_cos + fwd * sky_sin, fwd * sky_cos - lat * sky_sin) / SHEET;
+	vec2 org = scroll / SHEET;
+	// lattice units per screen row, the plane's fastest direction
+	float fw = 7.0 / SHEET * 256.0 * p * p / PLANE_Z
+		* REF_H / max(horizon_frac * view_px.y, 1.0);
+	// distance: the haze thickens with the length of the ray
+	float far = smoothstep(1.2, 5.0, p);
+	float gone = 1.0 - smoothstep(2.8, 6.0, p);
+	if (gone <= 0.0) {
+		return col;
+	}
+	// the high layer: thin streaks far above, half the drift, seen between
+	// the cumulus
+	vec2 u2 = (org * 0.5 + ray) * vec2(6.0, 13.0) + vec2(9.0, 2.0);
+	float veil = smoothstep(0.44, 0.84, dfbm3(u2, fw * 1.8)) * 0.42;
+	col = mix(col, mix(cloud_lit, hz, far * 0.7), veil * gone);
+
+	float th = cloud_thresh() + 0.03 + 0.05 * far;
+	vec2 u0 = (org + ray) * 7.0;
+	vec2 warp = (vec2(cnoise(u0 * 2.1 + 1.3), cnoise(u0 * 2.1 + 8.9)) - 0.5) * 0.30;
+	u0 += warp;
+	// the climb: far rays are nearly level, so the same thickness spans more
+	// of the plane; held back there so four samples still overlap
+	vec2 climb = ray * 7.0 * DEEP_THICK / (1.0 + 0.35 * (p - 1.0)) / float(DEEP_STEPS - 1);
+	float trans = 1.0;
+	float acc = 0.0;
+	float fine = 0.0;
+	float n0 = 0.0;
+	for (int i = 0; i < DEEP_STEPS; i++) {
+		float h = float(i) / float(DEEP_STEPS - 1);
+		float n = dfbm3(u0 + climb * float(i), fw);
+		if (i == 0) {
+			n0 = n;
+			float f1 = 1.0 - smoothstep(0.04, 0.22, fw);
+			if (f1 > 0.0) {
+				fine = (dfbm3(u0 * 8.3 + 2.0, fw * 8.3) - 0.44) * 0.16 * f1;
+			}
+		}
+		// how far the cloud's top stands over this height
+		float cut = th + DEEP_RISE * h;
+		float dens = smoothstep(cut - 0.05, cut + 0.12, n + fine);
+		// thick cloud overhead darkens the base; its thin edge lets light through
+		float heavy = smoothstep(th + 0.01, th + 0.31, n + fine * 0.7);
+		acc += trans * dens * mix(1.0 - 0.95 * heavy, 0.70 + 0.30 * h, smoothstep(0.0, 0.8, h));
+		trans *= 1.0 - dens;
+		if (trans < 0.02) {
+			break;
+		}
+	}
+	float cover = 1.0 - trans;
+	if (cover > 0.001) {
+		// the flank toward the sun against the flank away from it
+		float side = clamp((n0 - fine * 0.5 - dfbm3(u0 + cloud_sun * 0.28, fw)) * 4.0, -1.0, 1.0);
+		vec3 cc = deep_tone(clamp(acc / cover + side * 0.45 + 0.02, 0.0, 1.0));
+		// a bright rim on thin edges, strongest against the sun
+		float rim = cover * (1.0 - cover) * 4.0 * (0.15 + 0.30 * cloud_back + 0.35 * max(side, 0.0));
+		cc += (vec3(1.0) - cc) * max(rim, 0.0) * 0.6;
+		col = mix(col, mix(cc, hz, far * 0.80), cover * gone);
+	}
+	return col;
+}
+#endif
+
 vec3 clouds_cirrus(vec3 col, float a, float b, float thin, vec3 hz, float aerial) {
 	// streaks: noise stretched 5:1 along one direction, bent by a slow warp
 	vec2 u = cloud_uv(a, b * 0.6, 0.45) * 3.0;
@@ -680,6 +785,12 @@ void sky() {
 			float thin = 1.0 - smoothstep(0.55, 1.06, below);
 			float aerial = smoothstep(0.30, 1.0, below);
 			vec3 hz = base_on ? texture(sky_base, vec2(SCREEN_UV.x, 1.0)).rgb : flat_color;
+#ifdef SKY_DEPTH
+			// its own thinning: it reaches further down than the flat styles
+			if (cloud_mode == 2) {
+				col = clouds_deep(col, a, b, hz);
+			} else
+#endif
 			if (thin > 0.0) {
 				if (cloud_mode == 1) {
 					col = clouds_soft(col, a, b, thin, hz, aerial);

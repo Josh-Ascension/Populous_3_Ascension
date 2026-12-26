@@ -1018,6 +1018,9 @@ func _init() -> void:
 	_run("test_shaman_beach")
 	_run("test_tower_blast")
 	_run("test_tower_tornado")
+	_run("test_debug_win_level")
+	_run("test_ascension_debug_tab")
+	_run("test_hut_lodger_spells")
 	_run("test_wp03")
 	_run("test_d2c_queue")
 	_run("test_d2e_queue")
@@ -1223,6 +1226,10 @@ func _finish() -> void:
 	_run("test_cast_lightning")
 	_run("test_level_preview")
 	_run("test_graphics_prep")
+	_run("test_smooth_font")
+	_run("test_title_extras")
+	_run("test_sky_depth")
+	_run("test_sky_volume")
 	_report_count_drift()
 	print("  SUITE_TIME total_in_script=%.1fs" % ((Time.get_ticks_msec() - _t_start) / 1000.0))
 	print("  MEM_PEAK static=%.0f MB peak=%.0f MB orphans=%d" % [OS.get_static_memory_usage() / 1048576.0, OS.get_static_memory_peak_usage() / 1048576.0, int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))])
@@ -8468,7 +8475,7 @@ func test_debug_menu() -> void:
 	dm._build_items()
 	var ids: Array = dm._items.map(func(it): return String(it["id"]))
 	eq(ids, ["title", "look", "overview", "hud", "region", "spells", "buildings", "mana", "area", "range", "instant", "reconvert", "custom",
-		"level", "res", "stretch", "fullscreen", "curve_caption", "curve", "play", "back"], "every old control has an item, in order")
+		"level", "res", "stretch", "fullscreen", "curve_caption", "curve", "play", "win", "back"], "every old control has an item, in order")
 	check(not DM.selectable(dm._item("title")) and not DM.selectable(dm._item("curve_caption")),
 		"the title and the slider's caption are labels: the keyboard skips them")
 	eq(dm._selected, dm._index_of("look"), "the keyboard starts on the first setting (the Look row, OURS)")
@@ -65193,6 +65200,11 @@ func test_tower_blast() -> void:
 	preload("res://tests/tower_blast_tests.gd").new().run(self)
 
 
+# Spells and the people inside a hut - tests/hut_lodger_spell_tests.gd.
+func test_hut_lodger_spells() -> void:
+	preload("res://tests/hut_lodger_spell_tests.gd").new().run(self)
+
+
 # A Tornado over a guard tower's man - tests/tower_tornado_tests.gd.
 func test_tower_tornado() -> void:
 	preload("res://tests/tower_tornado_tests.gd").new().run(self)
@@ -65291,6 +65303,25 @@ func test_tester_setup() -> void:
 # OURS: the first-launch "Preparing graphics" screen (ui/GraphicsPrep.gd).
 func test_graphics_prep() -> void:
 	preload("res://tests/graphics_prep_tests.gd").new().run(self)
+
+
+# OURS: Ascension's smooth lettering (ui/SmoothFont.gd).
+func test_smooth_font() -> void:
+	preload("res://tests/smooth_font_tests.gd").new().run(self)
+
+
+# OURS: the volumetric clouds (sky_depth=volume).
+func test_sky_volume() -> void:
+	preload("res://tests/sky_volume_tests.gd").new().run(self)
+
+
+# OURS: the thickness of the Ascension clouds (look key sky_depth).
+func test_title_extras() -> void:
+	preload("res://tests/title_extras_tests.gd").new().run(self)
+
+
+func test_sky_depth() -> void:
+	preload("res://tests/sky_depth_tests.gd").new().run(self)
 
 
 # Work package WP13 (side panel, popups, messages, tooltips) - bodies in
@@ -68818,9 +68849,9 @@ func test_spell_clouds() -> void:
 	check(hur._bmi.multimesh.instance_count == 3, "...three band layers (one draw call)")
 	# hurricane_clouds: the style key, its registry line, live visibility swap.
 	var hs = St.new()
-	# 2026-11-20: the Hurricane draws the original deck and eyewall alone ("deck"); the row is gone,
-	# the other designs stay reachable by --gfx hurricane_clouds=...
-	eq(hs.get("hurricane_clouds"), "deck", "hurricane_clouds: the deck alone is the default")
+	# The Hurricane draws one cloud with depth ("volume"); there is no row, the other
+	# designs ("deck" = the flat decks) stay reachable by --gfx hurricane_clouds=...
+	eq(hs.get("hurricane_clouds"), "volume", "hurricane_clouds: the cloud with depth is the default")
 	check("hurricane_clouds" in St.look_keys(), "hurricane_clouds is still a look key")
 	check(LR.row_for("hurricane_clouds").is_empty(), "no LookRows line for hurricane_clouds (fixed)")
 	check(not LR.DESC.has("hurricane_clouds"), "...and no description left behind")
@@ -71867,6 +71898,34 @@ func test_ascension_debug_tab() -> void:
 	dm.free()
 
 
+# "Win this level" (OURS): the player's own FORCE WIN bit, so the level ends by
+# the ordinary evaluation with enemies still standing.
+func test_debug_win_level() -> void:
+	var DMt = load("res://ui/DebugMenu.gd")
+	var dm = DMt.new()
+	dm._build_items()
+	var asked := [0]
+	dm.win_level_asked.connect(func(): asked[0] += 1)
+	dm.activate_id("win")
+	eq(asked[0], 1, "Win this level asks for the win")
+	dm.in_level = false
+	dm._build_items()
+	check(dm._item("win").is_empty() and not dm._item("play").is_empty(),
+		"the title's menu has no level to win, and keeps Play level")
+	dm.free()
+	var m = load("res://Main.gd").new()
+	check(not m.debug_win_level(), "with no level up it does nothing")
+	var Vic = load("res://sim/Victory.gd")
+	m.victory = Vic.new(null, 0, 4)
+	m.victory.population = func(_p: int) -> int: return 5
+	eq(int(m.victory.evaluate(0x20)), Vic.OUTCOME_NONE, "control: enemies stand, no win")
+	check(m.debug_win_level(), "in a level it is accepted")
+	eq(int(m.victory.evaluate(0x30)), Vic.OUTCOME_WON, "...and the next evaluation wins it")
+	m._endgame_announced = true
+	check(not m.debug_win_level(), "a decided level is left alone")
+	m.free()
+
+
 # A LEVEL pick takes the Debug menu out of the tree inside its own _input;
 # marking the event handled must then not call into a null viewport.
 func test_debug_menu_out_of_tree() -> void:
@@ -74499,6 +74558,24 @@ func test_ascension_hut_doors() -> void:
 	# model's wall tone differs by design (the originals' walls span L 26..50)
 	var j := FileAccess.get_file_as_string("res://tools/recolour_meshy_huts.py")
 	check(j.contains("original_targets") and j.contains("CAPS_SET"), "the per-model colour script is in the tree")
+	# the four recut by tools/recut_hut_doors.py: the opening is where the door frame is.
+	# [model, centre x, half width, front z, back z]; the first cut of 142..144 was at x 0.
+	for r in [["obj142", 0.208, 0.135, 0.60, 0.95], ["obj143", 0.152, 0.125, 0.58, 0.92],
+			["obj144", 0.188, 0.135, 0.72, 1.07], ["obj121", 0.005, 0.30, -1.72, -1.18]]:
+		var dm: ArrayMesh = am.meshy_building_mesh(r[0], "meshy")
+		var a0: Array = dm.surface_get_arrays(0)
+		var v0: PackedVector3Array = a0[Mesh.ARRAY_VERTEX]
+		var i0: PackedInt32Array = a0[Mesh.ARRAY_INDEX]
+		var blocked := func(x: float) -> bool:
+			for i in range(0, i0.size(), 3):
+				if Geometry3D.segment_intersects_triangle(Vector3(x, 0.25, r[3]), Vector3(x, 0.25, r[4] - 0.01),
+						v0[i0[i]], v0[i0[i + 1]], v0[i0[i + 2]]) != null:
+					return true
+			return false
+		for f in [-0.9, -0.45, 0.0, 0.45, 0.9]:
+			check(not blocked.call(r[1] + r[2] * f), "%s: the doorway is clear at %.2f of its half width" % [r[0], f])
+		for side in [-1.0, 1.0]:
+			check(blocked.call(r[1] + side * (r[2] + 0.03)), "%s: the door frame stands beside the opening" % r[0])
 
 
 func test_tower_occupant_every_tribe() -> void:

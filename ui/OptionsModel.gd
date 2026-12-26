@@ -345,8 +345,8 @@ const SHOW_DEBUG_TAB := true
 # The Debug tab's rows after the master Look row (which is on every tab), in
 # the Debug menu's own order; DebugMenu.activate_id / item_text_id take these ids.
 const DEBUG_ROW_IDS := ["overview", "hud", "region", "spells", "buildings", "mana",
-	"area", "range", "instant", "custom", "level", "res", "stretch", "fullscreen",
-	"curve_caption", "curve", "play"]
+	"area", "range", "instant", "reconvert", "custom", "level", "res", "stretch", "fullscreen",
+	"curve_caption", "curve", "play", "win"]
 const TAB_Y := 104                    # the tab strip's top
 const MASTER_Y := 136                 # the master row's top
 const TAB_PITCH := 108.0              # art pixels between tab centres (the widest label is ~80)

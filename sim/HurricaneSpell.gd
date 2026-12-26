@@ -279,7 +279,7 @@ func _people(h: Dictionary) -> void:
 	if people == null:
 		return
 	for c in _disk_cells(h):
-		for p in people.at_cell(c.x, c.y):
+		for p in people.on_map_at(c.x, c.y):
 			if _skip(h, p):
 				continue
 			var px := int(p.get("px", int(p["gx"]) * 512 + 256))

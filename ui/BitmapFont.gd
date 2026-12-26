@@ -32,6 +32,9 @@ extends RefCounted
 #   var f = BitmapFont.load_font("res://gamedata/fe_fonts/", 6)
 #   f.draw(self, Vector2(10, 10), "Continue Game", 1.0)
 
+# What every drawer draws with. It holds the original strip, or (Ascension's
+# `smooth_text` look, ui/SmoothFont.gd) the same strip redrawn larger, standing
+# in at the original's size: rects, widths and drawing code are the same for both.
 var texture: Texture2D
 var rects := {}            # glyph index -> Rect2 (source rect in `texture`)
 var count := 0
@@ -40,6 +43,11 @@ var line_height := 0
 var meta := {}             # the font's own fonts.json entry, untouched
 
 static var _cache := {}
+static var smooth_on := false
+static var _smoother: Node = null
+var _plain: ImageTexture = null
+var _smooth: ImageTexture = null
+var _asked := false
 
 
 # Null when the converted assets are missing — callers must cope, because a
@@ -61,7 +69,9 @@ static func load_font(dir: String, id: int, palette := ""):
 				img = colour_indexed(img, palette_row(dir, doc, palette))
 			if img != null and not img.is_empty():
 				out = (load("res://ui/BitmapFont.gd") as GDScript).new()
-				out.texture = ImageTexture.create_from_image(img)
+				out._plain = ImageTexture.create_from_image(img)
+				out.texture = CanvasTexture.new()
+				out._show()
 				out.first_char = int(f.get("first_char", 32))
 				out.line_height = int(f.get("line_height", img.get_height()))
 				out.meta = f
@@ -72,6 +82,44 @@ static func load_font(dir: String, id: int, palette := ""):
 				out.count = out.rects.size()
 	_cache[key] = out
 	return out
+
+
+# The look: true = the smooth lettering. Live, for every font already loaded.
+static func set_smooth(on: bool) -> void:
+	if on == smooth_on:
+		return
+	smooth_on = on
+	for k in _cache:
+		if _cache[k] != null:
+			_cache[k]._show()
+
+
+# Put the strip the look wants into `texture`, asking for the smooth one the
+# first time it is wanted. A run with no picture (the tests) never asks.
+func _show() -> void:
+	if smooth_on and _smooth == null and not _asked and DisplayServer.get_name() != "headless":
+		_asked = true
+		if _smoother == null:
+			_smoother = (load("res://ui/SmoothFont.gd") as GDScript).new()
+			_smoother.name = "SmoothFont"
+			(Engine.get_main_loop() as SceneTree).root.add_child.call_deferred(_smoother)
+		_smoother.ask(self, _plain.get_image())
+	var use := smooth_on and _smooth != null
+	texture.diffuse_texture = _smooth if use else _plain
+	# The smooth strip chooses its own filter; the original's is the drawer's.
+	texture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS if use \
+		else CanvasItem.TEXTURE_FILTER_PARENT_NODE
+
+
+func smooth_ready(img: Image) -> void:
+	_smooth = ImageTexture.create_from_image(img)
+	_smooth.set_size_override(Vector2i(_plain.get_size()))
+	_show()
+
+
+# True once `texture` is showing the smooth strip.
+func is_smooth() -> bool:
+	return smooth_on and _smooth != null
 
 
 # The palette for `key` from an indexed directory's sheet: 256 Colors, or

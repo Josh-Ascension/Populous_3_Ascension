@@ -178,7 +178,7 @@ func _think(sw: Dictionary) -> void:
 		# knockable, leaves the stale friend flag.
 		var things: Array = []
 		if people != null:
-			for p in people.at_cell(gx, gy):
+			for p in people.on_map_at(gx, gy):
 				things.append([int(p.get("link", 0)), 0, p])
 		if vehicles != null:
 			for V in vehicles.at_cell(gx, gy):

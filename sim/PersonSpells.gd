@@ -762,7 +762,7 @@ func _swamp_turn(w, e: Dictionary, people) -> void:
 				land += 1
 			else:
 				water += 1
-			for p in people.at_cell(cx + dx, cy + dy):
+			for p in people.on_map_at(cx + dx, cy + dy):
 				if not swallowable(p):
 					continue
 				# 0x5114b9: a ghost is destroyed where anyone else is caught.
@@ -840,7 +840,7 @@ static func pick_nearest(people, owner: int, cx: int, cy: int, n: int, d: int,
 	var chain: Array = []                # scan order; the engine's head is LAST
 	for dy in range(d):
 		for dx in range(d):
-			for p in people.at_cell(cx - half + dx, cy - half + dy):
+			for p in people.on_map_at(cx - half + dx, cy - half + dy):
 				if test.call(owner, p):
 					chain.append(p)
 	var take := clampi(chain.size(), 0, n)

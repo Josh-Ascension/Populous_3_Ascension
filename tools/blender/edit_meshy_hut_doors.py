@@ -27,6 +27,9 @@
 # door slab or recess, centre x from the ray scan); the render sheets are in
 # docs/ascension/hut_doors/.
 #
+# Four of the 21 (obj121, obj142, obj143, obj144) came out wrong here and are cut by
+# tools/recut_hut_doors.py instead; they are no longer in DOORS.
+#
 # Run (Blender 5.0.1, ~1 minute; it rewrites the glbs and writes one .blend of
 # the edited nodes per set in ascension/blend/<set>_meshy_doors.blend):
 #   /Applications/Blender.app/Contents/MacOS/Blender --background \
@@ -52,7 +55,6 @@ DARK_V = (0.06, 0.15)   # HSV value range of the interior texel
 # node: (set, door x, width, height). The door's z0 is 0.0 (the sill).
 DOORS = {
     # boat houses: wide plank doors on the land-side wall
-    "obj121": ("boathut", 0.00, 0.50, 0.62),
     "obj122": ("boathut", 0.00, 0.28, 0.52),
     "obj123": ("boathut", -0.05, 0.28, 0.52),
     "obj124": ("boathut", 0.00, 0.42, 0.62),
@@ -60,9 +62,6 @@ DOORS = {
     "obj136": ("temple", 0.00, 0.36, 0.72),
     # warrior huts: the inner back wall's wooden door, through the ring's gap
     "obj141": ("warriorhut", -0.01, 0.28, 0.52),
-    "obj142": ("warriorhut", -0.01, 0.28, 0.52),
-    "obj143": ("warriorhut", 0.00, 0.28, 0.52),
-    "obj144": ("warriorhut", 0.00, 0.28, 0.52),
     # dwellings, design 1
     "obj147": ("dwelling1_large", 0.53, 0.30, 0.55),
     "obj149": ("dwelling1_medium", 0.30, 0.26, 0.50),

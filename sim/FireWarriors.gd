@@ -1262,7 +1262,7 @@ func _land(sh: Dictionary) -> void:
 	# the re-think bit borrowed as "hit by this landing"): the second pass
 	# (below) throws those and every other carrier of the bit.
 	var marked: Array = []
-	for q in people.at_cell(gx, gy):
+	for q in people.on_map_at(gx, gy):
 		if bool(q.get("dead", false)):
 			continue
 		var qo := int(q["owner"])
@@ -1358,7 +1358,7 @@ func _land(sh: Dictionary) -> void:
 	# the hurt, but ALSO the re-think bit anyone carries (a scan hit, a group
 	# order) when the shot lands (combat.md 22.8, SETTLED): an own or allied
 	# person who spotted an enemy this turn is thrown with the victims.
-	for q in people.at_cell(gx, gy):
+	for q in people.on_map_at(gx, gy):
 		if bool(q.get("rethink", false)) and not bool(q.get("dead", false)) \
 				and not _has_marked(marked, q):
 			marked.append(q)

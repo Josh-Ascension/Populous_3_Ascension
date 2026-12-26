@@ -377,6 +377,7 @@ const FLAG_DYING := 0x80000      # skip the health/death check (0x4d43ba)
 # (0x4d4479), and so does the ordinary death transition, which CLEARS it first
 # (`and edi, 0xffefffff` at 0x4d449d, then a test that can no longer fire).
 const FLAG_LOCKED := 0x100000
+const FLAG_IN_BUILDING := 0x800000   # +0x0c, inside a building (guard-tower.md 2.2)
 # +0x10
 const FLAG2_INVISIBLE := 0x1000  # (0x4d3a0e)
 

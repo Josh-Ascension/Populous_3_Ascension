@@ -2,7 +2,7 @@
 # Retarget the new brave's clips onto the four web-rigged tribal shamans, then repair
 # each result's hand weights (docs/ascension/units.md "The shamans"). Inputs are the
 # gitignored Meshy files under ascension/meshy/shamans_v1/; outputs land in
-# shamans_v1/retargeted/shaman_<tribe>.glb (mesh + skin + 50 actions: the 16 + Charged_Spell_Cast, the 4 idles, Walk, Run, the 25 Mixamo,
+# shamans_v1/retargeted/shaman_<tribe>.glb (mesh + skin + 51 actions: the 16 + Charged_Spell_Cast, the 4 idles, Walk, Run, the 26 Mixamo,
 # sm_pray, sm_spirit, sm_cast, sm_drown, sm_sac_charge, sm_sac_cast). sm_cast is her spell cast: a Meshy text-to-motion (Prime) clip,
 # ascension/meshy/shaman_cast_motion_v2/clip.fbx (3 s): she crouches, hops up flinging both arms out to the sides, lands and holds them out (the original's FSHAMEN_CAST).
 #   tools/blender/retarget_shamans.sh [shamans_v1 folder]
@@ -26,7 +26,7 @@ MXF=
 for n in punch kick flinch push pushed push_out_building push_stop jump throw electrocuted paddle \
 	cheer_a cheer_b cheer_c death pushups \
 	preach_a getup drink kneel idle_stretch_arms idle_stretch_neck \
-	shockwave_cast; do MXF="$MXF $MX/$n.fbx"; done
+	shockwave_cast shaman_idle; do MXF="$MXF $MX/$n.fbx"; done
 TMP=${TMP:-${TMPDIR:-/tmp}/retarget_shamans}
 mkdir -p "$OUT" "$TMP"
 one() { # tribe  [extra fix_unit_hand_weights.py flags]

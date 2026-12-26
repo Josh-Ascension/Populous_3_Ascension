@@ -1,24 +1,24 @@
 {
  "unit": "shaman_blue",
  "rig": "shaman_blue_staff.glb",
- "vat_width": 2688,
- "rig_vertices": 10510,
- "vat_height": 375,
- "mesh_vertices": 10510,
- "triangles": 5457,
- "source_triangles": 5457,
+ "vat_width": 2770,
+ "rig_vertices": 10148,
+ "vat_height": 391,
+ "mesh_vertices": 10148,
+ "triangles": 5452,
+ "source_triangles": 5452,
  "height_m": 1.96,
  "clips": {
   "stand": {
    "row": 0,
-   "frames": 24,
+   "frames": 40,
    "loop": true,
-   "src": "shaman_blue.glb#Idle",
-   "fps": 7.499999701976788,
-   "travel": 0.0008
+   "src": "shaman_blue.glb#mx_shaman_idle",
+   "fps": 9.638554216867469,
+   "travel": 0.0
   },
   "walk": {
-   "row": 24,
+   "row": 40,
    "frames": 19,
    "loop": true,
    "src": "shaman_blue.glb#Walk",
@@ -26,7 +26,7 @@
    "travel": 0.0068
   },
   "run": {
-   "row": 43,
+   "row": 59,
    "frames": 12,
    "loop": true,
    "src": "shaman_blue.glb#Run",
@@ -34,7 +34,7 @@
    "travel": 0.0121
   },
   "cast": {
-   "row": 55,
+   "row": 71,
    "frames": 48,
    "loop": false,
    "src": "shaman_blue.glb#sm_cast@0-62",
@@ -42,7 +42,7 @@
    "travel": 0.0365
   },
   "pray": {
-   "row": 103,
+   "row": 119,
    "frames": 16,
    "loop": false,
    "src": "shaman_blue.glb#sm_pray",
@@ -50,7 +50,7 @@
    "travel": 0.0117
   },
   "punch": {
-   "row": 119,
+   "row": 135,
    "frames": 10,
    "loop": false,
    "src": "shaman_blue.glb#mx_punch",
@@ -58,7 +58,7 @@
    "travel": 0.0
   },
   "kick": {
-   "row": 129,
+   "row": 145,
    "frames": 10,
    "loop": false,
    "src": "shaman_blue.glb#mx_kick",
@@ -66,7 +66,7 @@
    "travel": 0.0
   },
   "electric": {
-   "row": 139,
+   "row": 155,
    "frames": 10,
    "loop": true,
    "src": "shaman_blue.glb#mx_electrocuted@1-80",
@@ -74,7 +74,7 @@
    "travel": 0.0668
   },
   "spirit": {
-   "row": 149,
+   "row": 165,
    "frames": 8,
    "loop": true,
    "src": "shaman_blue.glb#sm_spirit",
@@ -82,7 +82,7 @@
    "travel": 0.0146
   },
   "slash": {
-   "row": 157,
+   "row": 173,
    "frames": 24,
    "loop": false,
    "src": "shaman_blue.glb#Charged_Slash",
@@ -90,7 +90,7 @@
    "travel": 0.0016
   },
   "die": {
-   "row": 181,
+   "row": 197,
    "frames": 24,
    "loop": false,
    "src": "shaman_blue.glb#dying",
@@ -98,7 +98,7 @@
    "travel": 0.3956
   },
   "fly": {
-   "row": 205,
+   "row": 221,
    "frames": 24,
    "loop": true,
    "src": "shaman_blue.glb#Fall1",
@@ -106,7 +106,7 @@
    "travel": 0.0054
   },
   "knocked": {
-   "row": 229,
+   "row": 245,
    "frames": 24,
    "loop": false,
    "src": "shaman_blue.glb#falling_down",
@@ -114,7 +114,7 @@
    "travel": 0.4369
   },
   "swim": {
-   "row": 253,
+   "row": 269,
    "frames": 24,
    "loop": true,
    "src": "shaman_blue.glb#Swim",
@@ -122,7 +122,7 @@
    "travel": 0.8931
   },
   "sac_charge": {
-   "row": 277,
+   "row": 293,
    "frames": 30,
    "loop": false,
    "src": "shaman_blue.glb#sm_sac_charge",
@@ -130,7 +130,7 @@
    "travel": 0.0535
   },
   "sac_cast": {
-   "row": 307,
+   "row": 323,
    "frames": 24,
    "loop": false,
    "src": "shaman_blue.glb#sm_sac_cast",
@@ -138,7 +138,7 @@
    "travel": 0.2585
   },
   "shock_cast": {
-   "row": 331,
+   "row": 347,
    "frames": 24,
    "loop": false,
    "src": "shaman_blue.glb#mx_shockwave_cast",
@@ -146,7 +146,7 @@
    "travel": 0.0
   },
   "drown": {
-   "row": 355,
+   "row": 371,
    "frames": 20,
    "loop": true,
    "src": "shaman_blue.glb#sm_drown@40-60",
@@ -156,14 +156,14 @@
  },
  "bounds": [
   [
-   -0.7894,
-   -0.3271,
-   -0.7579
+   -0.7927,
+   -0.395,
+   -0.7491
   ],
   [
-   0.6689,
-   1.3725,
-   0.774
+   0.669,
+   1.3715,
+   0.7818
   ]
  ],
  "mask_lo": 0.023529411764705882,

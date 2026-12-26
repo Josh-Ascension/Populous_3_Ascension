@@ -38,6 +38,67 @@ static func palette_for(theme: String, d3d: bool) -> Dictionary:
 	return out
 
 
+# SKY DEPTH (Settings.sky_depth): the tones a cloud is shaded with, [shade,
+# mid, lit] in the values the shader composites with. `lit` and `dark` are the
+# colours as the flat clouds draw them: Godot linearises a Color it hands to a
+# plain vec3 uniform, so `cloud_lit` reaches the shader darker and warmer than
+# the art, and that is the clouds' look. as_drawn does the same step here, and
+# the tones go to the shader as Vector3, which is passed through untouched.
+#
+# The shade is `dark` held between two shares of `lit`:
+#   too dark   - in a few themes the darkest third is only the rim of the
+#                painted clumps; a whole underside in it reads as a hole in the
+#                sky, so it is raised to SHADE_MIN.
+#   too bright - in most themes `dark` is a pale cream, pink or blue, close to
+#                `lit`, which leaves nothing to shade with. There it stays as the
+#                middle tone, and the shade is that colour pulled toward the open
+#                sky above (`sky`, what lights an underside), at SHADE_MAX.
+const SHADE_MIN := 0.50
+const SHADE_MAX := 0.60
+const SHADE_SKY := 0.60
+
+
+static func as_drawn(c: Color) -> Color:
+	return c.srgb_to_linear()
+
+
+static func shades_of(lit: Color, dark: Color, sky: Color) -> Array:
+	var l := _luma(lit)
+	var d := _luma(dark)
+	if d <= l * SHADE_MAX:
+		var up := clampf((l * SHADE_MIN - d) / maxf(l - d, 0.01), 0.0, 1.0)
+		var shade := dark.lerp(lit, up)
+		return [_v3(shade), _v3(shade.lerp(lit, 0.5)), _v3(lit)]
+	var c := dark.lerp(sky, SHADE_SKY)
+	var k := l * SHADE_MAX / maxf(_luma(c), 0.01)
+	var under := Color(minf(c.r * k, 1.0), minf(c.g * k, 1.0), minf(c.b * k, 1.0))
+	return [_v3(under), _v3(dark.lerp(under, 0.3)), _v3(lit)]
+
+
+# How far the 3D clouds are lifted toward `lit`, 0..LIFT_MAX (sky_volume.gdshaderinc
+# vol_lift). A shaded underside is about half as bright as `lit`, so where the
+# sky is itself half as bright as the clouds (theme p, levels 3 and 10: 1 to 2.0)
+# the undersides vanish into it. Themes with a dark sky get nothing; nor does one
+# whose clouds are darker than its sky (theme u), which reads by being dark.
+# Ours, chosen by eye on levels 3, 10 and 17.
+const LIFT_BELOW := 2.4
+const LIFT_RATE := 0.8
+const LIFT_MAX := 0.35
+
+
+static func lift_for(lit: Color, sky: Color) -> float:
+	var ratio := _luma(lit) / maxf(_luma(sky), 0.01)
+	return 0.0 if ratio < 1.0 else clampf((LIFT_BELOW - ratio) * LIFT_RATE, 0.0, LIFT_MAX)
+
+
+static func _v3(c: Color) -> Vector3:
+	return Vector3(c.r, c.g, c.b)
+
+
+static func _luma(c: Color) -> float:
+	return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b
+
+
 # The colours of a set of STRAIGHT-alpha cloud images:
 #   lit   - mean of the brightest fifth of the cloud (alpha-weighted)
 #   dark  - mean of the darkest third

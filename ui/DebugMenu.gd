@@ -57,6 +57,9 @@ signal ascension_spells_toggled(on: bool)
 signal curve_scale_changed(scale: float)
 # TESTING ONLY: play any level in gamedata/ straight away (Main._play_level).
 signal level_chosen(res: String)
+# OURS: win the level being played, so a stuck one can be skipped
+# (Main.debug_win_level).
+signal win_level_asked
 # OURS: the Faithful / Ascension look row. Carries the look the row asks for;
 # Main applies it live (Main._set_look) and persists it.
 signal look_chosen(name: String)
@@ -102,6 +105,7 @@ const Y_BACK := 0xf2aa * DESIGN_H / 0x10000     # menu 13's Back row, bottom cen
 
 # item kinds: label (title, caption), toggle, cycle, slider, button
 var settings = null                    # Main's Settings, for glyph scale / palette
+var in_level := true                   # false on the title: no level there to win
 var _doc := {}
 var _fe := {}
 var _items: Array = []
@@ -222,7 +226,11 @@ func _build_items() -> void:
 	y += ROW_STEP
 	_items.append({"id": "curve", "kind": "slider", "text": "World curvature", "y": y})
 	y += ROW_STEP + 6
-	_items.append({"id": "play", "kind": "button", "text": "Play level", "y": y})
+	if in_level:
+		_items.append({"id": "play", "kind": "button", "text": "Play level", "y": y, "x": -PAIR_DX})
+		_items.append({"id": "win", "kind": "button", "text": "Win this level", "y": y, "x": PAIR_DX})
+	else:
+		_items.append({"id": "play", "kind": "button", "text": "Play level", "y": y})
 	_items.append({"id": "back", "kind": "button", "text": "Back", "y": Y_BACK})
 	_select_first()
 
@@ -497,6 +505,9 @@ func activate(i: int, action := 1) -> void:
 		"play":
 			if action == 1 and _level_i >= 0 and _level_i < _level_res.size():
 				level_chosen.emit(_level_res[_level_i])
+		"win":
+			if action == 1:
+				win_level_asked.emit()
 		"reconvert":
 			if action == 1:
 				var dm := get_node_or_null("/root/DataMount")

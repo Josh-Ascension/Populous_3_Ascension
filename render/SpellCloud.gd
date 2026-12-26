@@ -45,7 +45,7 @@ static var enabled := true
 static var hurricane_puffs := true
 # Settings.hurricane_clouds, pushed by Main: "puffs" | "bands" | "storm1".."storm5".
 # HurricaneFx builds the matching cloud and rebuilds it when this changes.
-static var hurricane_style := "deck"
+static var hurricane_style := "volume"
 # Per cloud: never draw (the Hurricane's "deck" look builds one but shows only the deck).
 var hidden := false
 # Settings.thunder_clouds != "deck", pushed by Main: which of the Thunderstorm's
@@ -275,6 +275,15 @@ static func hurricane_winds(r_eye: float, r_wall: float, r_out: float, variant :
 		"lit": Color(0.82, 0.85, 0.93), "dark": Color(0.30, 0.32, 0.40),
 		"shadow": shadow, "seed": 21.0 + m, "self_place": false, "read_cap": 0.55, "lift_r": r_out,
 		"render": int(OS.get_environment("HW_RENDER")) if OS.get_environment("HW_RENDER") != "" else 0, "density": 1.0})
+	n._kind = "hurricane"
+	return n
+
+
+# The Hurricane's VOLUME look draws its own cloud (render/HurricaneFx.gd); this is
+# only that cloud's shadow on the land: no puffs, no noise layers.
+static func hurricane_shadow(r_eye: float, r_out: float, shadow: float) -> Node3D:
+	var n: Node3D = build({"radius": r_out * 0.9, "clear": r_eye, "count": 0, "swirl": -0.5,
+		"shadow": shadow, "seed": 9.0, "self_place": false})
 	n._kind = "hurricane"
 	return n
 

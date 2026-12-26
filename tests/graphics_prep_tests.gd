@@ -14,6 +14,27 @@ func run(t) -> void:
 	_entries(t)
 	_token(t)
 	_standard(t)
+	_save_waits(t)
+
+
+# A save loaded on a first launch is poured after the screen, not under it.
+func _save_waits(t) -> void:
+	var SaveGame = load("res://sim/SaveGame.gd")
+	var keep := [SaveGame.load_path, SaveGame._loaded]
+	SaveGame.load_path = "user://no_such_save.sav"
+	SaveGame._loaded = false
+	var m = load("res://Main.gd").new()
+	var screen := Node.new()
+	m._graphics_prep = screen
+	m._sim_frame(0.0)
+	t.check(SaveGame.loading(), "prep: a save waits while the screen is up")
+	m._graphics_prep = null
+	m._sim_frame(0.0)
+	t.check(not SaveGame.loading(), "prep: ...and is loaded on the first frame after it")
+	screen.free()
+	m.free()
+	SaveGame.load_path = keep[0]
+	SaveGame._loaded = keep[1]
 
 
 func _when(t) -> void:
@@ -81,6 +102,20 @@ func _manifest(t) -> void:
 		ground = ground or (c.contains("#define TERRAIN_ENGINE_GROUND")
 			and c.contains("#define TERRAIN_UNLIT"))
 	t.check(ground, "prep: the land's built variant is on the list")
+	# What only play brings (a list made from a quiet level lacks them, and the
+	# first building a spell broke then stopped the game for seconds).
+	var broken := 0
+	for c in codes:
+		broken += 1 if c.contains("\n#define ASC_DAMAGED") else 0
+	t.check(broken >= 4, "prep: a wrecked building's looks are on the list (%d)" % broken)
+	var fading := 0
+	for e in GraphicsPrep.manifest():
+		for dr in e[1]:
+			fading += 1 if dr.size() > 3 else 0
+	t.check(fading > 0, "prep: and its pieces fading out")
+	for f in ["spell_cloud_bands", "spell_cloud_shadow", "vfx/asc_chimney_smoke",
+			"hurricane_draw", "hurricane_particles", "blizzard_particles", "swarm_marks"]:
+		t.check(GraphicsPrep.base_code("res://render/%s.gdshader" % f) in codes, "prep: %s is on the list" % f)
 
 
 # What the tool writes down, the screen reads back to the same text.

@@ -2537,6 +2537,13 @@ func turn(world, tribe_counts := {}) -> Array:
 			_emit("destroyed", g, {"burned": false, "wood": false, "dismantled": true})
 			dead.append(id)
 			continue
+		# FUN_00403820 -> FUN_00403860: every destroy puts everyone inside out
+		# (0x4038a6..0x4038c1), a wood death as much as a dismantling. Without
+		# it they were lost with the record: alive, counted, drawn nowhere, so
+		# a tribe whose hut a Tornado flattened could never be finished off.
+		if int(g["occupants"]) > 0:
+			_emit("eject", g, {"stunned": false, "n": g["occupants"],
+				"people": eject_all(int(id))})
 		if bool(g.get("scorch_pending", false)):
 			_scorch_footprint(g)
 		# A wood death is FUN_0040b230 + destroy: the accumulator (0x4094a7)

@@ -278,7 +278,7 @@ func _slam(h: Dictionary) -> void:
 		for dy in range(-rc, rc + 1):
 			for dx in range(-rc, rc + 1):
 				# a copy: a push moves the person to another cell's list mid-scan
-				for p in people.at_cell(PopWorld.wrapc(cx + dx), PopWorld.wrapc(cy + dy)).duplicate():
+				for p in people.on_map_at(PopWorld.wrapc(cx + dx), PopWorld.wrapc(cy + dy)).duplicate():
 					if not pushable(p, caster):
 						continue
 					var q := point_of(p)

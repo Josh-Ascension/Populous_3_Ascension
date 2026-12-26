@@ -412,7 +412,7 @@ func _end(t: Dictionary) -> void:                             # 0x50fe2c
 # --- THE ONE-CELL SCAN, phase 0 ----------------------------------------------
 func _scan(t: Dictionary, c: Vector2i) -> void:
 	if people != null:
-		for p in people.at_cell(c.x, c.y).duplicate():
+		for p in people.on_map_at(c.x, c.y).duplicate():
 			_person_case(t, p)
 	if swarm_bugs.is_valid():
 		for b in swarm_bugs.call():

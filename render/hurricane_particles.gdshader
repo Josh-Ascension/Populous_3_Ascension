@@ -31,6 +31,7 @@ uniform float fall = 11.0;        // wu/s
 uniform float strength = 1.0;     // the storm's intensity x the node's fade
 uniform float band_twist = 2.1;   // the bands' log-spiral tightness (1/tan(inflow))
 uniform float arms = 3.0;
+uniform float fine = 0.0;         // 1 = the volume look (hurricane_draw.gdshader)
 uniform vec4 col : source_color = vec4(0.72, 0.78, 0.86, 0.32);
 // Ground heights (wu) round the eye: texel (i, j) is the terrain vertex at
 // g = hmap_origin + (i, j) (HurricaneFx.set_ground).
@@ -107,6 +108,10 @@ void process() {
 		vel = vec3(tg.x, -fall, -tg.y);
 		len = 0.32 + 0.25 * s2;
 		width = 0.04;
+		if (fine > 0.5) {
+			len = 0.45 + 0.55 * s2;
+			width = 0.012 + 0.012 * s2;
+		}
 		float eye = smoothstep(r_eye * 0.7, r_eye * 1.3, r0);
 		float b = mix(0.3, 1.0, bands(r0, th0, TIME));
 		float edge = 1.0 - smoothstep(r_rain * 0.75, r_rain, r0);
@@ -124,6 +129,10 @@ void process() {
 		vel = vec3(tg.x, 0.3, -tg.y);
 		len = 0.7 + 1.2 * w;
 		width = 0.35 + 0.35 * s2;
+		// Over open water the wind lifts white spray, not dust.
+		float sea = fine * (1.0 - smoothstep(0.0, 0.08, ground(g)));
+		c.rgb = mix(c.rgb, vec3(0.60, 0.66, 0.72), sea);
+		c.a *= 1.0 - 0.6 * sea;
 		c.a *= strength * (0.25 + w) * smoothstep(0.0, 0.2, life) * (1.0 - smoothstep(0.6, 1.0, life));
 	} else {
 		float w = profile(r0);
@@ -141,6 +150,10 @@ void process() {
 		c.a *= strength * smoothstep(0.0, 0.1, life) * (1.0 - smoothstep(0.85, 1.0, life));
 		// Leaves and splinters: green-brown or dark wood.
 		c.rgb = mix(c.rgb, vec3(0.22, 0.30, 0.12), step(0.55, s2));
+		if (fine > 0.5) {
+			c.rgb *= 0.55;
+			len *= 1.5;
+		}
 	}
 	vec3 ax = normalize(vel) * len;
 	TRANSFORM = mat4(vec4(width, 0.0, 0.0, 0.0), vec4(ax, 0.0),

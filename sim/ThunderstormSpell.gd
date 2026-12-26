@@ -174,7 +174,7 @@ func nearest_target(x: int, y: int) -> Vector2i:
 		for dx in range(-rc, rc + 1):
 			var c := Vector2i(PopWorld.wrapc(cx + dx), PopWorld.wrapc(cy + dy))
 			if people != null:
-				for p in people.at_cell(c.x, c.y):
+				for p in people.on_map_at(c.x, c.y):
 					if not _strikeable(p):
 						continue
 					var px := int(p.get("px", int(p["gx"]) * 512 + 256))

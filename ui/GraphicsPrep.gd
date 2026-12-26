@@ -147,6 +147,7 @@ static func entry_code(e: Dictionary) -> String:
 # "draw" lists what the shader was seen on, since a driver's final step depends
 # on the mesh too: [surface format, primitive, instancing], instancing being -1
 # for a plain mesh, else 1 for per-instance colours + 2 for custom data.
+# A fourth number, 1, means it was seen fading out (instance transparency).
 # Returns [[text, draw], ..], or [[{"class", ..}, draw], ..] for one of Godot's
 # own materials, whose shader the engine writes from its settings.
 static func manifest() -> Array:
@@ -373,6 +374,8 @@ func _draw_once(stage: Node3D, m: Material, draw: Array) -> Node:
 					g.multimesh.set_instance_transform(0, Transform3D.IDENTITY)
 				g.material_override = m
 				g.layers = SPECK_LAYER
+				if d.size() > 3:
+					g.transparency = 0.5         # seen fading out: another pass draws it
 				g.extra_cull_margin = 100.0  # some looks move their vertices
 				g.position = Vector3(0, 0, -2)
 				out.add_child(g)

@@ -2,6 +2,7 @@
 # Build a TESTER build end to end (docs/release/README.md 3.4):
 #
 #   tools/release/build.sh mac --ffmpeg DIR --innoextract DIR [--out DIR]
+#   tools/release/build.sh mac --converter DIR [--out DIR]    (an earlier package's)
 #   tools/release/build.sh win --converter DIR [--out DIR]
 #   tools/release/build.sh linux --converter DIR [--out DIR]      (x86_64)
 #
@@ -74,12 +75,20 @@ fi
 if [ "$PLATFORM" = linux ] && { [ ! -x "$CONVERTER/convert_all" ] || [ ! -x "$CONVERTER/ffmpeg/ffmpeg" ] || [ ! -x "$CONVERTER/ffmpeg/ffprobe" ]; }; then
 	echo "BUILD FAILED: linux needs --converter <dir holding executable convert_all and ffmpeg/ffmpeg + ffprobe> (linux-build CI)"; exit 2
 fi
-if [ "$PLATFORM" = mac ] && { [ ! -f "$FFMPEG/ffmpeg" ] || [ ! -f "$FFMPEG/ffprobe" ]; }; then
+# mac may take --converter too: the converter folder out of an earlier package
+# (nothing under tools/convert* changed since), which holds its ffmpeg and
+# innoextract already.
+if [ "$PLATFORM" = mac ] && [ -n "$CONVERTER" ]; then
+	for f in convert_all ffmpeg/ffmpeg ffmpeg/ffprobe innoextract/innoextract; do
+		[ -x "$CONVERTER/$f" ] || { echo "BUILD FAILED: $CONVERTER has no executable $f"; exit 2; }
+	done
+fi
+if [ "$PLATFORM" = mac ] && [ -z "$CONVERTER" ] && { [ ! -f "$FFMPEG/ffmpeg" ] || [ ! -f "$FFMPEG/ffprobe" ]; }; then
 	echo "BUILD FAILED: mac needs --ffmpeg <dir holding ffmpeg + ffprobe> (build_ffmpeg.sh, or the ffmpeg-macos CI artifact)"; exit 2
 fi
 # innoextract for the GOG-installer route: mac takes it as --innoextract;
 # win/linux converter artifacts carry it in innoextract/ already.
-if [ "$PLATFORM" = mac ] && [ ! -x "$INNO/innoextract" ]; then
+if [ "$PLATFORM" = mac ] && [ -z "$CONVERTER" ] && [ ! -x "$INNO/innoextract" ]; then
 	echo "BUILD FAILED: mac needs --innoextract <dir holding innoextract> (tools/release/get_innoextract.sh OUT --mac)"; exit 2
 fi
 if [ "$PLATFORM" = win ] && [ ! -f "$CONVERTER/innoextract/innoextract.exe" ]; then
@@ -208,7 +217,7 @@ print(f"ascension_data.zip: {n} files, {size/1e6:.0f} MB")
 EOF
 
 echo "== 4. converter"
-if [ "$PLATFORM" = mac ]; then
+if [ "$PLATFORM" = mac ] && [ -z "$CONVERTER" ]; then
 	"$PROJ/tools/release/freeze_converter.sh" "$WORK/freeze/dist" > "$WORK/freeze.log" 2>&1 \
 		|| { tail -20 "$WORK/freeze.log"; echo "BUILD FAILED: freeze"; exit 1; }
 	cp -R "$WORK/freeze/dist/convert_all" "$DEST/converter"
@@ -245,7 +254,8 @@ if [ "$PLATFORM" = mac ]; then
 	ditto -c -k --keepParent "$APP" "$ZIP"
 elif [ "$PLATFORM" = linux ]; then
 	chmod +x "$APP/$EXE"
-	tar -C "$WORK" --owner=0 --group=0 -czf "$ZIP" PopulousAscension
+	# COPYFILE_DISABLE: on a Mac, tar would add a ._ metadata file per file.
+	COPYFILE_DISABLE=1 tar -C "$WORK" --owner=0 --group=0 -czf "$ZIP" PopulousAscension
 else
 	# A plain zip (no macOS metadata), the folder at its root.
 	(cd "$WORK" && python3 -c 'import shutil,sys; shutil.make_archive(sys.argv[1], "zip", ".", "PopulousAscension")' "${ZIP%.zip}")

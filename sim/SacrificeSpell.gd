@@ -243,7 +243,7 @@ func cast(owner: int, shaman: Dictionary) -> Dictionary:
 		var order := 0
 		for dy in range(-rc, rc + 1):
 			for dx in range(-rc, rc + 1):
-				for p in people.at_cell(PopWorld.wrapc(cx + dx), PopWorld.wrapc(cy + dy)):
+				for p in people.on_map_at(PopWorld.wrapc(cx + dx), PopWorld.wrapc(cy + dy)):
 					order += 1
 					if not gatherable(p, owner, shaman):
 						continue
@@ -356,7 +356,7 @@ func _blast(h: Dictionary) -> void:
 	var cy := (y >> 9) & 127
 	for dy in range(-rc, rc + 1):
 		for dx in range(-rc, rc + 1):
-			for p in people.at_cell(PopWorld.wrapc(cx + dx), PopWorld.wrapc(cy + dy)):
+			for p in people.on_map_at(PopWorld.wrapc(cx + dx), PopWorld.wrapc(cy + dy)):
 				if not _enemy_person(p, owner):
 					continue
 				var q := point_of(p)
