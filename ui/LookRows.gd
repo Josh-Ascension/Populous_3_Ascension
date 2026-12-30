@@ -140,7 +140,7 @@ const ROWS := [
 	{"key": "lightning_stroke", "label": "Lightning stroke", "group": "Spells",
 		"choices": ["flat", "soft"], "names": ["Faithful", "Ascension"]},
 	{"key": "spell_shot_vfx", "label": "Spell shot", "group": "Spells",
-		"choices": ["motes", "sparkle", "original"], "names": ["Ascension", "Sparkle", "Faithful"]},
+		"choices": ["plume", "sparkle", "original"], "names": ["Ascension", "Sparkle", "Faithful"]},
 	{"key": "sparkle_plus", "label": "Sparkle extras", "group": "Spells",
 		"choices": ["off", "glow", "light", "character", "burst", "all"],
 		"names": ["Off", "Glow", "Light", "Character", "Burst", "All"]},
@@ -239,9 +239,6 @@ const ROWS := [
 		"choices": ["mesh", "shader"], "names": ["Faithful", "Smooth"]},
 	{"key": "drag_beam", "label": "Drag light", "group": "Interface",
 		"choices": ["kite", "shaft", "none"], "names": ["Faithful", "God ray", "Off"]},
-	{"key": "overview_build", "label": "Planet overview", "group": "Interface",
-		"choices": ["d3d", "poptb"],
-		"names": ["Direct3D", "Software"]},
 	{"key": "planet_screen", "label": "Solar system", "group": "Interface",
 		"choices": ["ascension", "original"], "names": ["Ascension", "Faithful"]},
 	{"key": "solar_sun", "label": "Solar sun", "group": "Interface",
@@ -315,13 +312,13 @@ const DESC := {
 	"blast_vfx": "How the Blast spell looks. Only the picture changes, never what the spell does.",
 	"lightning_vfx": "Ascension turns a Lightning cast into a storm: darker sky, a flash and a scorch.",
 	"lightning_stroke": "How a bolt is drawn: the original flat white stroke, or a soft glowing one.",
-	"spell_shot_vfx": "The bolt from the shaman to the target: glowing motes, sparkles, or the original dotted line.",
+	"spell_shot_vfx": "The bolt from the shaman to the target: a glowing plume, sparkles, or the original dotted line.",
 	"sparkle_plus": "Extras for the Sparkle spell shot: glow, light, a character, a burst, or all. Only with Spell shot set to Sparkle.",
 	"firestorm_vfx": "Ascension rains fire from the sky. Only the picture changes.",
 	"volcano_vfx": "Ascension sends glowing lava down the new cone. Only the picture changes.",
 	"building_fire_vfx": "A burning building: the original fire sprites, or a 3D blaze with a smoke column, embers and charring.",
 	"person_fire_vfx": "A burning person: the original sprite, or 3D flames on the body with embers and a smoke trail.",
-	"chimney_smoke": "Smoke from the chimney of a lived-in hut: the original sprite puffs, or thin wisps that rise and drift with the wind, thicker the fuller the hut.",
+	"chimney_smoke": "Smoke from the chimney of a lived-in hut: the original sprite puffs, or soft billows that drift with the wind: on and off while there is room inside, steady when the hut is full.",
 	"ruin_smoke": "Smoke over a burnt-out building: the original sprite column, or the dark billowing smoke of a burning building that slowly thins away.",
 	"debris_style": "What a shattered building throws: the flat polygons of the original model, or chunks of the new building with dust, splinters and pieces that fade where they land. The pieces fly exactly the same either way.",
 	"model_shade": "How 3D models are lit. Faithful copies the original Direct3D renderer, where far models go black. Ascension matches the ground and people.",
@@ -362,7 +359,6 @@ const DESC := {
 	"drag_style": "A pool of light that fades out at its edge, and a glow under each follower the drag would select.",
 	"drag_fill": "The original band (Faithful look) is built from triangles and drops any that face away from the camera, which leaves gaps on steep slopes. Smooth fills the whole rectangle.",
 	"drag_beam": "The light the sky drops onto a drag-select area: the original kite, a god ray, or none.",
-	"overview_build": "Which of the two original renderers the in-game globe view copies.",
 	"planet_screen": "The solar system between levels: Ascension builds each planet from its own map.",
 	"solar_sun": "The sun in the Ascension solar system.",
 	"solar_sky": "The backdrop behind the Ascension solar system.",
@@ -374,6 +370,8 @@ static func desc_for(key: String) -> String:
 	return String(DESC.get(key, ""))
 
 # The master row's three states, in cycle order, as the row shows them.
+# The Quality row under it (Settings.choose_quality).
+const QUALITY_NAMES := {"standard": "Standard", "high": "High"}
 const MASTER_STATES := ["ascension", "faithful", "custom"]
 const MASTER_NAMES := {"ascension": "Ascension", "faithful": "Faithful",
 	"custom": "Custom"}

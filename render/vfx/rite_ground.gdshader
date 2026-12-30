@@ -17,6 +17,9 @@ shader_type spatial;
 //   * EACH STONE'S BREAK: stone[i] = (dx, dy, t0, live). Cracks and a heaved
 //     rim of dark soil round the cell the stone comes up through, lit from
 //     below for the first half second, settling back over ~14 s.
+//   * EACH STONE'S MARKER (Settings.rite_marker): `marker` 1 ("sparks") leaves the
+//     ground nearly dark, one brief pale glimmer where the stone breaks through
+//     (the burst itself is particles); 0 is the earlier half-second pool of light.
 //
 // Premultiplied alpha, so one pass both darkens (soil) and adds (light).
 // Light is written above 1.0 on purpose: the Ascension glow picks it up.
@@ -40,6 +43,8 @@ uniform vec4 stone[8];
 uniform vec3 c_core : source_color = vec3(1.0, 0.98, 0.90);
 uniform vec3 c_gold : source_color = vec3(1.0, 0.80, 0.42);
 uniform float intensity = 1.0;
+uniform float marker = 0.0;       // RiteVfx.MARKERS: 0 glow, 1 sparks
+uniform vec3 c_pale : source_color = vec3(0.86, 0.94, 1.0);
 
 const float ADV = 0.27918;        // 91 / 2048 of a turn, radians per think
 const float SP = 0.19635;         // 64 / 2048 of a turn between heads
@@ -163,6 +168,10 @@ void fragment() {
 		soil = mix(soil, sc, dark / max(alpha + dark, 1e-4));
 		alpha = alpha + dark * (1.0 - alpha);
 		float hot = exp(-age * 2.4);
+		if (marker > 0.5) {
+			add += c_pale * exp(-sq(d / 0.24)) * 0.4 * exp(-age * 6.0);
+			continue;
+		}
 		add += (c_core * crack * 1.3 + c_gold * (exp(-sq(d / 0.45)) * 1.1
 			+ exp(-sq((d - 1.6 * age) / 0.12)) * 0.5 * smoothstep(1.4, 0.6, d))) * hot;
 	}

@@ -16,7 +16,7 @@ NAME="Populous Movie"
 LOG="$(mktemp "${TMPDIR:-/tmp}/popmovie.XXXXXX")"
 trap 'rm -rf override.cfg "$LOG" "$LOG.png" "$HOME/Library/Application Support/$NAME" "$HOME/.local/share/$NAME"' EXIT
 printf '[application]\nconfig/use_custom_user_dir=true\nconfig/custom_user_dir_name="%s"\n' "$NAME" > override.cfg
-GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}" \
+GODOT="${GODOT:-$(tools/godot_bin.sh)}" \
 	tools/godot_window.sh "$LOG" --path "$PWD" --resolution 1280x720 --position 0,0 \
 	--write-movie "$OUT" --fixed-fps "${FPS:-30}" -- --resolution 1280x720 \
 	--shot "$LOG.png" --frames 20 --sim-ticks "$TICKS" --edition "$ED" --gfx "look=$ED" \

@@ -29,7 +29,7 @@
 # times.tsv and the summariser reads the logs themselves.
 set -u
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-export GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}"
+export GODOT="${GODOT:-$("$(dirname "${BASH_SOURCE[0]}")/godot_bin.sh")}"
 export AISOAK_TICKS="${AISOAK_TICKS:-20800}"
 export AISOAK_TIMEOUT="${AISOAK_TIMEOUT:-2400}"
 export AISOAK_KEEPRAW="${AISOAK_KEEPRAW:-0}"

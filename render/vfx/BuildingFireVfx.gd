@@ -54,18 +54,32 @@ const BLAZE_REACH := 0.9             # tongue acceptance: exp(-d^2 / reach) roun
 const BLAZE_SMOKE := 12
 const BLAZE_SMOKE_COLOUR := Color(0.2, 0.19, 0.18, 0.42)
 const RUBBLE_PER_POINT := 3
+# When the building falls, or loses a stage, its fires do not go out: each rides
+# the piece it stood on down to the ground (BuildingCollapse; with no fall made,
+# it sinks to the ground) and burns lower there, while the wreck's own take hold.
+const RIDE_REACH := 0.9              # a fire this near a falling piece goes with it
+const DROP_S := 1.2
+const LOW_S := 5.5                   # a fallen fire is down to LOW of its height by now
+const LOW := 0.4
+const TAKE_S := 1.6                  # a new fire takes this long to grow
+const FADE_S := 1.2                  # ...and one the wreck has no place for, to die
+const MAX_BODIES := 28
 const LINGER_S := 4.5                # smoke and char outlive the last flame
 
 var variant := ORIGINAL
+var _smoke_sim := false
 var _time := 0.0
 var _burns: Array = []
 var _tongue_mat: ShaderMaterial = null
 var _quad: QuadMesh = null
 var _terrain_mat: Material = null
 var _world: PopWorld = null
+var _falls = null                    # Main's live BuildingCollapse nodes
 
 
 const SimFire = preload("res://render/vfx/SimFire.gd")
+const SimSmoke = preload("res://render/vfx/SimSmoke.gd")
+const NARROW := 0.3               # a fire needs the building to go on this far to one side
 const SIM_BODIES := 6             # simulated fires on one building's walls
 
 
@@ -80,7 +94,7 @@ func is_idle() -> bool:
 
 # A building has caught fire: `flames` are its BuildingFire nodes. Called in
 # every look (so a live flip mid-burn finds the burn).
-func track(building: Node3D, flames: Array) -> void:
+func track(building: Node3D, flames: Array, age := 0.0) -> void:
 	if building == null or not is_instance_valid(building) or flames.is_empty():
 		return
 	var parent := building.get_parent()
@@ -96,22 +110,24 @@ func track(building: Node3D, flames: Array) -> void:
 	holder.transform = building.transform
 	var b := {
 		"bid": building.get_instance_id(), "holder": holder, "flames": flames.duplicate(),
-		"age": 0.0, "dead_t": 0.0, "mesh_key": null, "anchors": [], "height": 1.5,
+		"age": age, "dead_t": 0.0, "mesh_key": null, "anchors": [], "height": 1.5,
 		"radius": 1.0, "built": false, "seed": float(building.get_instance_id() % 997),
 		"spots_local": [], "intensity": 0.0, "climb": 0.0, "char": 0.0,
-		"overlays": [],
+		"overlays": [], "bodies": [],
 	}
 	_burns.append(b)
 
 
 func update(delta: float, main) -> void:
 	var v := String(main.settings.building_fire_vfx) if main.settings != null else ORIGINAL
-	if v != variant:
+	if v != variant or SimSmoke.on != _smoke_sim:
+		_smoke_sim = SimSmoke.on
 		for b in _burns:
 			_teardown(b)
 		variant = v
 	_time += delta
 	_terrain_mat = main.terrain_mat
+	_falls = main.get("_collapses")
 	_world = main.world
 	for b in _burns.duplicate():
 		_tick_burn(b, delta)
@@ -162,6 +178,8 @@ func _tick_burn(b: Dictionary, delta: float) -> void:
 		if n == 0:
 			charv *= 1.0 - clampf(float(b["dead_t"]) / LINGER_S, 0.0, 1.0)
 	b["char"] = charv
+	if SimFire.is_sim(variant):
+		_move_bodies(b, delta, climb)
 	_drive(b, building, inten, climb, charv)
 
 
@@ -221,6 +239,8 @@ func _seat(b: Dictionary, building, key) -> void:
 		for a in anchors:
 			a[1] = clampf((a[0] as Vector3).y / height, 0.0, 1.0)
 	b["height"] = height
+	if not b.has("stood"):
+		b["stood"] = height              # the soot is measured on the whole building
 	# The decoded fire points always carry the biggest tongues, from the start.
 	var tsz := clampf(height * 0.5, 0.6, 1.8) * (BLAZE_SIZE if blazing() else 1.0)
 	for s in b["spots_local"]:
@@ -361,7 +381,10 @@ func _build(b: Dictionary) -> void:
 	var wm := FireKit.material("fire_wall")
 	wm.render_priority = -1             # under the flames, whichever is nearer
 	b["wmat"] = wm
-	if blazing():
+	if blazing() and SimSmoke.on:
+		b["column"] = SimSmoke.make(holder, {"height": 4.4, "r0": 0.62, "r1": 1.6, "solid": 9.0,
+			"c_smoke": Color(0.62, 0.59, 0.56), "c_shade": Color(0.19, 0.175, 0.17)})
+	elif blazing():
 		var sk := FireKit.billow(holder, BLAZE_SMOKE, 5.0,
 				FireKit.smoke_pm(Vector3(0.45, 0.15, 0.45), 1.25, 12.0,
 					BLAZE_SMOKE_COLOUR, Vector3(0.3, 0.08, -0.18)), 1.6, 0.3)
@@ -369,12 +392,71 @@ func _build(b: Dictionary) -> void:
 		b["smat"] = (sk.draw_pass_1 as QuadMesh).material
 
 
+# How high the building stands over the ground, on a grid of FLOOR_CELL squares:
+# {x0, z0, w, d, y}. Kept per mesh `key`: every building of a kind shares one.
+const FLOOR_CELL := 0.1
+static var _floors := {}
+
+
+static func _floors_of(faces: PackedVector3Array, key = null) -> Dictionary:
+	if key != null and _floors.has(key):
+		return _floors[key]
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for p in faces:
+		lo = lo.min(Vector2(p.x, p.z))
+		hi = hi.max(Vector2(p.x, p.z))
+	var w := int((hi.x - lo.x) / FLOOR_CELL) + 1
+	var d := int((hi.y - lo.y) / FLOOR_CELL) + 1
+	var ys := PackedFloat32Array()
+	ys.resize(w * d)
+	for t in range(0, faces.size() - 2, 3):
+		var a := (faces[t] - Vector3(lo.x, 0.0, lo.y)) / Vector3(FLOOR_CELL, 1.0, FLOOR_CELL)
+		var b := (faces[t + 1] - Vector3(lo.x, 0.0, lo.y)) / Vector3(FLOOR_CELL, 1.0, FLOOR_CELL)
+		var c := (faces[t + 2] - Vector3(lo.x, 0.0, lo.y)) / Vector3(FLOOR_CELL, 1.0, FLOOR_CELL)
+		var m := (a + b + c) / 3.0
+		var at := int(m.z) * w + int(m.x)
+		ys[at] = maxf(ys[at], m.y)
+		var x0 := ceili(minf(a.x, minf(b.x, c.x)) - 0.5)
+		var x1 := floori(maxf(a.x, maxf(b.x, c.x)) - 0.5)
+		var z0 := ceili(minf(a.z, minf(b.z, c.z)) - 0.5)
+		var z1 := floori(maxf(a.z, maxf(b.z, c.z)) - 0.5)
+		if x1 < x0 or z1 < z0:
+			continue
+		var den := (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z)
+		if absf(den) < 1e-9:
+			continue
+		for z in range(z0, z1 + 1):
+			for x in range(x0, x1 + 1):
+				var u := ((b.z - c.z) * (x + 0.5 - c.x) + (c.x - b.x) * (z + 0.5 - c.z)) / den
+				var v := ((c.z - a.z) * (x + 0.5 - c.x) + (a.x - c.x) * (z + 0.5 - c.z)) / den
+				if u >= 0.0 and v >= 0.0 and u + v <= 1.0:
+					at = z * w + x
+					ys[at] = maxf(ys[at], u * a.y + v * b.y + (1.0 - u - v) * c.y)
+	var out := {"lo": lo, "w": w, "d": d, "y": ys}
+	if key != null:
+		_floors[key] = out
+	return out
+
+
+# What a fire at `c` would stand on: of the heights there and at four points `r`
+# round it, the one that `n` of the five reach, so a pole does not count.
+static func _floor_at(fl: Dictionary, c: Vector3, r: float, n: int) -> float:
+	var hs := []
+	for o in [Vector2.ZERO, Vector2(r, 0), Vector2(-r, 0), Vector2(0, r), Vector2(0, -r)]:
+		var g: Vector2 = ((Vector2(c.x, c.z) + o - fl["lo"]) / FLOOR_CELL).floor()
+		hs.append(fl["y"][int(g.y) * int(fl["w"]) + int(g.x)] if g.x >= 0.0 and g.y >= 0.0 \
+				and g.x < fl["w"] and g.y < fl["d"] else 0.0)
+	hs.sort()
+	return hs[5 - n]
+
+
 # A few big fires that run together instead of many small tongues: one the size
 # of the building itself, rising through its roof, a ring of smaller ones round
 # its walls and a low one at every decoded fire point. The BODY is found from the
 # mesh's high points, so a yard's fence does not count as the building.
 static func _sim_bodies(faces: PackedVector3Array, spots: Array, height: float,
-		rng: RandomNumberGenerator) -> Array:
+		rng: RandomNumberGenerator, key = null) -> Array:
 	var out: Array = []
 	var pts: Array = []
 	var top := 0.0
@@ -392,7 +474,10 @@ static func _sim_bodies(faces: PackedVector3Array, spots: Array, height: float,
 		var r := maxf(0.3, float(ds[int(ds.size() * 0.85)]))
 		# [foot, height fraction it lights at, flame height, width factor]
 		var h := top * 1.05
-		out.append([Vector3(c.x, top * 0.66, c.z), 0.6, h, clampf(r * 1.9 / h, 0.7, 2.2)])
+		var fl := _floors_of(faces, key)
+		# In the roof if there is one there; in an open yard, or once the roof has
+		# gone, on what is left below: never in the air between the walls.
+		out.append([Vector3(c.x, minf(top * 0.66, _floor_at(fl, c, r * 0.35, 3)), c.z), 0.6, h, clampf(r * 1.9 / h, 0.7, 2.2)])
 		# The rest stand ON the building: the high points furthest from the fires
 		# already there, so they spread over the roof and the upper walls.
 		var body := high.filter(func(p): return Vector2(p.x - c.x, p.z - c.z).length() <= r * 1.1)
@@ -406,7 +491,8 @@ static func _sim_bodies(faces: PackedVector3Array, spots: Array, height: float,
 				if near > far:
 					far = near
 					best = p
-			out.append([best - Vector3(0, top * 0.06, 0), clampf(best.y / top, 0.0, 1.0) * 0.8,
+			out.append([Vector3(best.x, minf(best.y - top * 0.1, _floor_at(fl, best, NARROW, 2)), best.z),
+				clampf(best.y / top, 0.0, 1.0) * 0.8,
 				top * rng.randf_range(0.38, 0.65), rng.randf_range(0.8, 1.15)])
 	for s in spots:
 		out.append([s, 0.0, height * (0.38 if top > 0.2 else 0.3) * rng.randf_range(0.8, 1.2), 1.3])
@@ -422,7 +508,8 @@ func _fill_multimesh(b: Dictionary, rng: RandomNumberGenerator) -> void:
 	if not SimFire.is_sim(variant):
 		mm.instance_count = anchors.size()
 	else:
-		SimFire.fill(mm, _sim_bodies(b["faces"], b["spots_local"], float(b["height"]), rng), rng)
+		_hand_over(b, _sim_bodies(b["faces"], b["spots_local"], float(b["height"]), rng,
+			b["mesh_key"]), rng)
 	for i in range(0 if SimFire.is_sim(variant) else anchors.size()):
 		var a: Array = anchors[i]
 		var sz := float(a[2])
@@ -438,9 +525,106 @@ func _fill_multimesh(b: Dictionary, rng: RandomNumberGenerator) -> void:
 		pm.emission_box_extents = Vector3(r * 0.8, h * 0.4, r * 0.8)
 		emb.position = Vector3(0, h * 0.45, 0)
 	var sk: GPUParticles3D = b.get("smoke")
+	var col: MeshInstance3D = b.get("column")
+	if col != null:
+		b["smoke_y"] = h * 0.85 if b["mesh_key"] != null else 0.15
+		if (b["bodies"] as Array).all(func(f): return f["old"] < 0.0):
+			col.position = Vector3(0, b["smoke_y"], 0)     # the first time: nothing to sink from
 	if sk != null:
 		# From the top of what is burning: the roof, or the rubble.
 		sk.position = Vector3(0, h * 0.75 if b["mesh_key"] != null else 0.4, 0)
+
+
+# New places for the fires (`fresh`, _sim_bodies') because the building changed:
+# those already burning are let go of, to fall with it or die down.
+func _hand_over(b: Dictionary, fresh: Array, rng: RandomNumberGenerator) -> void:
+	var bodies: Array = b["bodies"]
+	var first := bodies.is_empty()
+	for f in bodies:
+		if f["old"] >= 0.0:
+			continue
+		f["old"] = 0.0
+		f["str"] = float(f["str"]) * smoothstep(float(f["lit"]) - 0.02, float(f["lit"]) + 0.14,
+			float(b["climb"])) * _grown(f)
+		f["lit"] = -1.0
+		f["from"] = f["foot"]
+		var near := RIDE_REACH
+		for c in _falls if _falls != null else []:
+			if is_instance_valid(c) and int(c.of) == int(b["bid"]):
+				var hit: Array = c.nearest_piece(f["foot"])
+				if float(hit[1]) < near:
+					near = hit[1]
+					f["on"] = c
+					f["piece"] = hit[0]
+	for a in fresh:
+		bodies.append({"foot": a[0], "lit": float(a[1]), "h": float(a[2]), "w": float(a[3]),
+			"yaw": rng.randf() * TAU, "phase": rng.randf() * 40.0, "str": rng.randf_range(0.85, 1.0),
+			"born": 99.0 if first else 0.0, "old": -1.0, "from": a[0], "on": null, "piece": -1})
+	while bodies.size() > MAX_BODIES:
+		bodies.pop_front()
+
+
+static func _grown(f: Dictionary) -> float:
+	return smoothstep(0.0, TAKE_S, float(f["born"]))
+
+
+# Every frame: carry the fires that fell, and set them all on the MultiMesh.
+func _move_bodies(b: Dictionary, delta: float, climb: float) -> void:
+	var mmi = b.get("mmi")
+	if mmi == null:
+		return
+	var stands: bool = b["mesh_key"] != null
+	var bodies: Array = b["bodies"]
+	var lights: Array = []
+	for f in bodies.duplicate():
+		f["born"] = float(f["born"]) + delta
+		var k := _grown(f) * float(f["str"])
+		var size := 1.0
+		if f["old"] >= 0.0:
+			f["old"] = float(f["old"]) + delta
+			var t: float = f["old"]
+			var rides: bool = int(f["piece"]) >= 0
+			if rides and is_instance_valid(f["on"]):
+				f["foot"] = f["on"].point_on(int(f["piece"]), f["from"],
+					lerpf(1.0, 0.05, smoothstep(0.2, 1.2, t)))
+				f["foot"].y = maxf(f["foot"].y, 0.0)
+			elif not rides:
+				var d := clampf(t / DROP_S, 0.0, 1.0)
+				f["foot"].y = (f["from"] as Vector3).y * (1.0 - d * d)
+			size = lerpf(1.0, LOW, smoothstep(0.4, LOW_S, t))
+			if stands:        # the fire goes on up there: these only see it over
+				k *= 1.0 - smoothstep(0.0, LOW_S * 0.8 if rides else FADE_S, t)
+			if k <= 0.01:
+				bodies.erase(f)
+				continue
+		f["k"] = k
+		f["size"] = float(f["h"]) * size
+	var mm: MultiMesh = mmi.multimesh
+	if mm.instance_count != bodies.size():
+		mm.instance_count = bodies.size()
+	for i in range(bodies.size()):
+		var f: Dictionary = bodies[i]
+		SimFire.place(mm, i, f["foot"], f["size"], f["w"], f["yaw"],
+			Color(f["phase"], f["lit"], 0.0, f["k"]))
+		var on := smoothstep(float(f["lit"]) - 0.02, float(f["lit"]) + 0.14, climb) * float(f["k"])
+		var r := float(f["size"]) * 0.62 * sqrt(clampf(on, 0.0, 1.0))
+		if r > 0.05:
+			var at: Vector3 = f["foot"]
+			lights.append(Vector4(at.x, at.y + float(f["size"]) * 0.2, at.z, r))
+	lights.sort_custom(func(p, q): return p.w > q.w)
+	b["lights"] = lights.slice(0, 8)
+	var col = b.get("column")
+	if col != null:
+		col.position.y = lerpf(col.position.y, float(b["smoke_y"]), 1.0 - exp(-delta * 1.6))
+
+
+# What the pieces of building `id` look like if it is burning: [how black, how
+# hot, its height], or nothing. Main hands it to the building's falls.
+func burn_of(id: int) -> Array:
+	for b in _burns:
+		if int(b["bid"]) == id and bool(b["built"]) and blazing():
+			return [b["char"], b["intensity"], b["stood"]]
+	return []
 
 
 func _apply_overlay(b: Dictionary, building) -> void:
@@ -459,6 +643,7 @@ func _apply_overlay(b: Dictionary, building) -> void:
 				cut = _cut_texture(c as MeshInstance3D)
 	wm.set_shader_parameter("use_cut", cut != null)
 	wm.set_shader_parameter("cut_tex", cut)
+	wm.set_shader_parameter("wall_tex", cut)
 
 
 # The texture whose alpha cuts the building's keyed faces: the decoded models'
@@ -502,13 +687,20 @@ func _drive(b: Dictionary, building, inten: float, climb: float, charv: float) -
 		sk.emitting = inten > 0.02
 		sk.amount_ratio = clampf(inten * 1.2, 0.1, 1.0)
 		(b["smat"] as ShaderMaterial).set_shader_parameter("time_s", _time)
+	var col: MeshInstance3D = b.get("column")
+	if col != null:
+		var gone := float(b["dead_t"])
+		if gone <= 0.0:
+			b["smoked"] = maxf(float(b.get("smoked", 0.0)), inten)
+		SimSmoke.drive(col, _time + float(b["seed"]), clampf(float(b.get("smoked", 0.0)) * 1.3, 0.0, 1.0),
+			float(b["age"]), gone if gone > 0.0 else -1.0)
 	var gm: ShaderMaterial = b.get("gmat")
 	if gm != null:
 		var gmi: MeshInstance3D = b["glow"]
 		gmi.visible = holder.visible
 		FireKit.copy_curve(_terrain_mat, gm)
 		gm.set_shader_parameter("time_s", _time)
-		gm.set_shader_parameter("intensity", inten * (0.36 if SimFire.is_sim(variant) else 0.6 if blazing() else 1.15))
+		gm.set_shader_parameter("intensity", inten * ((0.24 if building != null else 0.1) if SimFire.is_sim(variant) else 0.6 if blazing() else 1.15))
 		var g: Vector2 = b["gcentre"]
 		var spots: Array = []
 		for f in b["flames"]:
@@ -527,7 +719,7 @@ func _drive(b: Dictionary, building, inten: float, climb: float, charv: float) -
 		if holder.is_inside_tree():
 			wm.set_shader_parameter("to_local", holder.global_transform.affine_inverse())
 		FireKit.copy_curve(_terrain_mat, wm)
-		wm.set_shader_parameter("height", float(b["height"]))
+		wm.set_shader_parameter("height", float(b["stood"]))
 		wm.set_shader_parameter("intensity", inten)
 		wm.set_shader_parameter("climb", minf(climb, 1.0))
 		wm.set_shader_parameter("char_amount", charv)
@@ -538,6 +730,9 @@ func _drive(b: Dictionary, building, inten: float, climb: float, charv: float) -
 			if sp.size() < 8:
 				sp.append(Vector4((s as Vector3).x, (s as Vector3).y, (s as Vector3).z,
 					0.85 + float(b["radius"]) * 0.15))
+		if SimFire.is_sim(variant):      # lit by the fires themselves, where they are
+			sp = b["lights"]
+			wm.set_shader_parameter("climb", 0.0)
 		wm.set_shader_parameter("spot_count", sp.size())
 		if not sp.is_empty():
 			wm.set_shader_parameter("spots", sp)
@@ -547,7 +742,7 @@ func _drive(b: Dictionary, building, inten: float, climb: float, charv: float) -
 
 func _teardown(b: Dictionary) -> void:
 	_clear_overlay(b)
-	for k in ["mmi", "emb", "smoke", "glow"]:
+	for k in ["mmi", "emb", "smoke", "column", "glow"]:
 		var n = b.get(k)
 		if n != null and is_instance_valid(n):
 			(n as Node).queue_free()
@@ -556,6 +751,7 @@ func _teardown(b: Dictionary) -> void:
 		b.erase(k)
 	b["built"] = false
 	b["mesh_key"] = null
+	(b["bodies"] as Array).clear()
 	for f in b["flames"]:
 		if is_instance_valid(f):
 			f.set_model_visible(true)
@@ -602,6 +798,8 @@ static func prewarm(parent: Node3D, at: Vector3, with_smoke: bool) -> void:
 	vmi.multimesh = vm
 	vmi.material_override = SimFire.material()
 	node.add_child(vmi)
+	if with_smoke and SimSmoke.on:
+		SimSmoke.make(node, {"height": 0.02, "r0": 0.01, "r1": 0.01})
 	var wall := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = Vector3.ONE * 0.01

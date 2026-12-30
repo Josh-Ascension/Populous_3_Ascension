@@ -63,8 +63,6 @@ signal win_level_asked
 # OURS: the Faithful / Ascension look row. Carries the look the row asks for;
 # Main applies it live (Main._set_look) and persists it.
 signal look_chosen(name: String)
-# One look key set from its own row (Main._set_look_key): the overview build.
-signal look_key_chosen(key: String, value: String)
 
 const LevelHeader = preload("res://sim/LevelHeader.gd")
 const LevelSets = preload("res://sim/LevelSets.gd")
@@ -165,10 +163,6 @@ func _build_items() -> void:
 	# OURS: the whole look in one row - Faithful (the original's) or Ascension
 	# (ours, the player's own settings). A cycler: any activation flips it.
 	_items.append({"id": "look", "kind": "cycle", "text": "Look", "y": y})
-	y += ROW_STEP
-	# OURS: which build's planet overview (Settings.overview_build, a look key):
-	# D3DPopTB's (the reference) or popTB's software globe, for the A/B.
-	_items.append({"id": "overview", "kind": "cycle", "text": "Overview", "y": y})
 	y += ROW_STEP
 	# Short toggles come two to a row (the list would not clear Back otherwise):
 	# [left id, left text, right id, right text]. "" = a single, centred item.
@@ -398,14 +392,6 @@ static func look_text(st) -> String:
 	return n.capitalize()
 
 
-# The overview row's value: the build its overview follows.
-static func overview_text(st) -> String:
-	var b: String = str(st.overview_build) if st != null else "d3d"
-	match b:
-		"poptb": return "Software"
-	return "Direct3D"
-
-
 # menu 13's "%s : <%s>" (OptionsModel.value_text).
 static func value_line(label: String, value: String) -> String:
 	return "%s : <%s>" % [label, value]
@@ -414,7 +400,6 @@ static func value_line(label: String, value: String) -> String:
 func item_text(it: Dictionary) -> String:
 	match String(it["id"]):
 		"look": return value_line(it["text"], look_text(settings))
-		"overview": return value_line(it["text"], overview_text(settings))
 		"hud": return value_line(it["text"], on_off(_hud_on))
 		"region": return value_line(it["text"], on_off(_region_on))
 		"spells": return value_line(it["text"], on_off(_spells_on))
@@ -452,12 +437,6 @@ func activate(i: int, action := 1) -> void:
 		"look":
 			var cur: String = str(settings.look) if settings != null else "ascension"
 			look_chosen.emit("ascension" if cur == "faithful" else "faithful")
-		"overview":
-			var ob: String = str(settings.overview_build) if settings != null else "d3d"
-			var builds := ["d3d", "poptb"]
-			var bi := maxi(0, builds.find(ob))
-			look_key_chosen.emit("overview_build",
-				builds[posmod(bi + (-1 if action == 3 else 1), builds.size())])
 		"hud":
 			_hud_on = not _hud_on
 			debug_hud_toggled.emit(_hud_on)

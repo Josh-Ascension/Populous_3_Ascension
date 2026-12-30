@@ -51,16 +51,17 @@ The main campaign spans 25 worlds, with another 12 in **Undiscovered Worlds**.
 
 The [current beta](https://github.com/Josh-Ascension/Populous_3_Ascension/releases)
 runs on **64-bit Windows**, **Macs with Apple silicon** (M1 or later,
-macOS 11 or newer) and **64-bit Linux** (x86_64). It requires
+macOS 13 or newer) and **64-bit Linux** (x86_64, distributions from
+2022 onwards). It requires
 *Populous: The Beginning* version **1.02**, from **GOG** or **Steam** (both
 ship the same files), and about **2 GB of free disk space**.
 
 ### Windows
 
-1. Install the original game from GOG or Steam. Setup needs the installed files and cannot read the GOG installer directly.
+1. Install the original game from GOG or Steam, or download the GOG **offline backup installer**. Setup can unpack it for you.
 2. Download the Windows ZIP from [Releases](https://github.com/Josh-Ascension/Populous_3_Ascension/releases) and extract the entire folder.
 3. Open `PopulousAscension.exe`. The beta is unsigned, so Windows may display a warning.
-4. If setup cannot find the game, select the installation folder. The first conversion takes a few minutes.
+4. If Setup cannot find the game, select its folder or choose **Browse for the GOG installer**. The first conversion takes a few minutes.
 
 ### Linux
 
@@ -134,7 +135,7 @@ The [bug report template](.github/ISSUE_TEMPLATE/bug_report.md) lists the file l
 
 ## Running from source
 
-You need **Godot 4.6**, **Python 3** and your own copy of the game.
+You need **Godot 4.8**, **Python 3** and your own copy of the game.
 
 If you have the GOG offline installer, extract it with
 [innoextract](https://constexpr.org/innoextract/). Skip this step if the

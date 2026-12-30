@@ -10,6 +10,10 @@ looks in the same scene. **Faithful** restores the original appearance.
 Switching back restores the individual Ascension settings. **Custom**
 indicates that individual options have been adjusted from the Faithful look.
 
+**Quality** chooses between **Standard** and **High**. High adds real
+sunlight and shadows, and needs a fast computer. On a Mac the sun's
+shadows are ray traced. On Windows and Linux they use shadow maps.
+
 The **Gameplay** tab shows the rules in use. Those rules stay with the
 campaign and its saves. To choose an edition each time the game starts,
 enable **Ask edition at launch**. Holding **Shift** during launch also
@@ -180,7 +184,6 @@ against busy terrain.
 | Drag band | Faithful, Ascension | `drag_style` |
 | Drag fill | Faithful, Smooth | `drag_fill` |
 | Drag light | Faithful, God ray, Off | `drag_beam` |
-| Planet overview | Direct3D, Software | `overview_build` |
 | Solar system | Ascension, Faithful | `planet_screen` |
 | Solar sun | Fiery, Plasma | `solar_sun` |
 | Solar backdrop | Cool, Nebula | `solar_sky` |

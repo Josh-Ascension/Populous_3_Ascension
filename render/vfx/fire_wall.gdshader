@@ -4,7 +4,9 @@
 //   * LIGHT: warm, flickering light thrown on the walls by the flames at the
 //     building's fire points (`spots`, building-local), reaching higher as the
 //     fire climbs (`climb`). The models are unlit, so this is how the fire
-//     lights them;
+//     lights them. It takes the wall's own light and dark, is broken up by a
+//     moving noise and is red at its edge, so it never lies on a building as one
+//     flat colour;
 //   * CHAR ("blaze" only, `char_amount` > 0): a blackening that creeps up from
 //     the base in a ragged noise front, with glowing cracks in the charred
 //     part while the fire burns.
@@ -27,6 +29,8 @@ uniform vec4 spots[8];                    // xyz building-local, w radius
 // base pass's `discard`, so without this it paints the holes solid.
 uniform bool use_cut = false;
 uniform sampler2D cut_tex : filter_nearest;
+// The same texture, for how light or dark the wall is where the firelight falls.
+uniform sampler2D wall_tex : source_color, filter_linear_mipmap;
 
 // The terrain's curvature: the models bend by it per vertex (model.gdshader), so
 // a layer over them must bend the same way or the two surfaces cross and the
@@ -48,22 +52,7 @@ float curve_drop(vec3 w) {
 	return curve_k * (xv * xv + zv * zv);
 }
 
-float hash(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-float vnoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
-			mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-}
-float fbm(vec2 p) {
-	float s = vnoise(p) * 0.5;
-	s += vnoise(p * 2.03 + vec2(17.1, 9.3)) * 0.3;
-	s += vnoise(p * 4.07 + vec2(3.7, 41.9)) * 0.2;
-	return s;
-}
+#include "res://render/vfx/burn_char.gdshaderinc"
 
 void vertex() {
 	lp = (to_local * vec4(VERTEX, 1.0)).xyz;
@@ -94,23 +83,15 @@ void fragment() {
 		L += exp(-dot(d, d) / max(s.w * s.w, 0.01));
 	}
 	float flick = 0.78 + 0.16 * sin(t * 9.1) * sin(t * 5.3)
-			+ 0.22 * (vnoise(vec2(t * 3.3, lp.x + lp.z)) - 0.5);
+			+ 0.22 * (bc_noise(vec2(t * 3.3, lp.x + lp.z)) - 0.5);
 	L = min(L, 1.0) * intensity * flick * glow;
-	vec3 light = vec3(1.0, 0.36, 0.08) * L * 0.13;
-	// 2. Char, creeping up from the base.
-	float c = 0.0;
-	float crack = 0.0;
-	if (char_amount > 0.0) {
-		float n = fbm(lp.xz * 2.1 + vec2(lp.y * 1.6, lp.y * 0.7));
-		float front = char_amount * 1.35 - h * 0.6;
-		c = smoothstep(0.0, 0.22, front + (n - 0.5) * 0.7) * min(1.0, char_amount * 3.0);
-		float cr = fbm(lp.xz * 5.5 + vec2(lp.y * 4.0, -lp.y * 3.0));
-		// Glowing cracks only in patches of the deepest char, not a web over
-		// every wall.
-		float patch = smoothstep(0.58, 0.72, fbm(lp.xz * 1.3 + vec2(-lp.y * 1.1, 4.7)));
-		crack = (1.0 - smoothstep(0.0, 0.018, abs(cr - 0.5))) * c * intensity * patch;
-	}
-	vec3 ember = vec3(1.0, 0.30, 0.04) * crack * (0.9 + 0.5 * sin(t * 4.0 + lp.y * 9.0));
-	ALBEDO = light + ember;
-	ALPHA = c * 0.8;
+	float lick = bc_noise(vec2(lp.x * 2.3 + lp.z * 1.7, lp.y * 2.6 - t * 1.4));
+	L *= mix(0.3, 1.0, smoothstep(0.25, 0.7, lick));
+	float tone = use_cut ? dot(texture(wall_tex, UV).rgb, vec3(0.2126, 0.7152, 0.0722)) : 0.2;
+	// 2. Soot, creeping up from the base.
+	vec2 bc = burn_char(lp, h, char_amount);
+	vec3 light = mix(vec3(1.0, 0.17, 0.02), vec3(1.0, 0.46, 0.13), L) * L
+			* (0.02 + 0.75 * tone) * (1.0 - 0.55 * bc.x);
+	ALBEDO = light + burn_ember(lp, t) * bc.y * intensity;
+	ALPHA = bc.x;
 }

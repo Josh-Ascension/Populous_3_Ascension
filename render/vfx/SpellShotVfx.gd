@@ -18,6 +18,9 @@ extends Node3D
 #                a small bright head. No rope. An option for the spell shot, and
 #                what the reincarnation rite's stone shots draw under
 #                rite_vfx=ascension (Settings.rite_rope).
+#   "plume"    — the default: the Meteor's tapering trail made small,
+#                in the spell's colour, drawn as a volume (spell_plume.gdshader)
+#                with motes' own launch, head and arrival.
 #
 # Every spell but Blast throws this bolt (SpellShot.SUBTYPE_BOLT), and so does
 # the reincarnation rite's stone tracer. Each spell gets its own colour
@@ -57,6 +60,13 @@ const THREAD_SHADER := "res://render/vfx/spell_thread.gdshader"
 const SPARKLE_SIZE := 0.13
 const SPARKLE_VARIANTS := [1.0, 0.72, 1.25, 0.85]
 const SPARKLE_HEAD := 2.0             # the head glint's size factor
+const PLUME := "plume"
+const PLUME_SHADER := "res://render/vfx/spell_plume.gdshader"
+const PLUME_WIDE := 0.19              # half width behind the head, wu. OURS, chosen.
+const PLUME_REACH := 6.5              # head to tip, wu. OURS, chosen.
+const GLOW_SHADER := "res://render/vfx/spell_glow.gdshader"    # the plume's head and landing
+const PLUME_BENDS := 16               # spell_plume.gdshader's bend[]
+const CloudVolume = preload("res://render/CloudVolume.gd")
 const RITE_ROPES := {"sparkle": SPARKLE, "cord": RITE}
 # PROTOTYPES on top of "sparkle" for the SPELL shot (Settings.sparkle_plus; the
 # rite's chain never takes them). Each value turns on one, "all" every one:
@@ -187,7 +197,8 @@ static func tint_for(spell: String) -> Array:
 
 
 static func uses_rope(v: String) -> bool:
-	return v == RIBBON or v == MOTES or v == WEAVE or v == RITE or v == SPARKLE
+	return v == RIBBON or v == MOTES or v == WEAVE or v == RITE or v == SPARKLE \
+			or v == PLUME
 
 
 # What the rite's stone shots draw under rite_vfx=ascension (Settings.rite_rope).
@@ -222,7 +233,7 @@ func feed(s: Dictionary, v: String, pts: Array, life_s: float, turn_s: float,
 		if v == SPARKLE:
 			_flash(pts[0], r.tint, 0.2, 0.25, 0.8, 0.6)
 		else:
-			_flash(pts[0], r.tint, 0.25, 0.4, 1.6, 0.8)
+			_flash(pts[0], r.tint, 0.25, 0.4, 1.6, 0.8, v == PLUME)
 	var t0: float = float(r.t0)
 	for i in range(pts.size()):
 		var p: Vector3 = pts[i]
@@ -267,6 +278,8 @@ func place_head(s: Dictionary, at: Vector3) -> void:
 	var h: MeshInstance3D = r.head
 	h.position = at + (Vector3.UP * 0.35 if String(r.variant) == RITE else Vector3.ZERO)
 	h.visible = true
+	if String(r.variant) == PLUME:
+		_plume_head(r, at)
 	if r.motes != null:
 		(r.motes as GPUParticles3D).position = at
 		(r.motes as GPUParticles3D).emitting = true
@@ -305,6 +318,9 @@ func _tick(dt: float) -> void:
 		var r: Dictionary = _ropes[id]
 		var rel := now - float(r.t0)
 		(r.mat as ShaderMaterial).set_shader_parameter("now", rel)
+		if String(r.variant) == PLUME and bool(r.released):
+			(r.mat as ShaderMaterial).set_shader_parameter("after", now - float(r.release_at))
+			(r.mesh as MeshInstance3D).visible = now - float(r.release_at) < float(r.life)
 		if r.glint_mat != null:
 			(r.glint_mat as ShaderMaterial).set_shader_parameter("now", rel)
 		if not bool(r.released) and now - float(r.last_feed) > STALE_TURNS * float(r.turn_s):
@@ -433,7 +449,8 @@ func _new_rope(spell: String, v: String, life_s: float, turn_s: float) -> Dictio
 		if not shed.is_empty():
 			mat.set_shader_parameter("crackle", 0.07 * float(shed[5]) * _warm_scale)
 	else:
-		mat.shader = load(THREAD_SHADER if v == SPARKLE else ROPE_SHADER)
+		mat.shader = load(PLUME_SHADER if v == PLUME
+				else (THREAD_SHADER if v == SPARKLE else ROPE_SHADER))
 	mat.set_shader_parameter("life", life_s)
 	mat.set_shader_parameter("c_core", tint[0])
 	mat.set_shader_parameter("c_glow", tint[1])
@@ -452,7 +469,16 @@ func _new_rope(spell: String, v: String, life_s: float, turn_s: float) -> Dictio
 		mat.set_shader_parameter("writhe", 0.02)
 		mat.set_shader_parameter("intensity", 0.8)
 		mat.set_shader_parameter("hold", 1.0)
-	if _warm_scale < 1.0:
+	if v == PLUME:
+		var noise := CloudVolume.textures()
+		if not noise.is_empty():
+			mat.set_shader_parameter("noise_tex", noise[1])
+		mat.set_shader_parameter("r_wide", PLUME_WIDE * _warm_scale)
+		mat.set_shader_parameter("reach", PLUME_REACH)
+		mat.set_shader_parameter("speed", SpellShot.units_to_cell_f(SpellShot.BOLT_TOTAL_UNITS) / turn_s)
+		mi.visible = false            # until the head is placed
+		mi.ignore_occlusion_culling = true
+	elif _warm_scale < 1.0:
 		for k in ["width", "strand_w", "strand_r", "writhe", "min_px"]:
 			mat.set_shader_parameter(k, 0.0001)
 	mi.material_override = mat
@@ -496,14 +522,14 @@ func _new_rope(spell: String, v: String, life_s: float, turn_s: float) -> Dictio
 		node.add_child(glints)
 	# The head: a hot point of light riding the drawn head position.
 	var hm := ShaderMaterial.new()
-	hm.shader = load(FLASH_SHADER)
+	hm.shader = load(GLOW_SHADER if v == PLUME else FLASH_SHADER)
 	hm.set_shader_parameter("c_hot", tint[0])
 	hm.set_shader_parameter("c_rim", tint[1])
 	hm.set_shader_parameter("rays", 0.35)
 	hm.set_shader_parameter("age", 0.0)
 	hm.set_shader_parameter("intensity", 1.1)
 	hm.set_shader_parameter("rays", 0.6 if v == SPARKLE else 0.35)
-	var head := _billboard(hm, 0.55 if v == SPARKLE else 1.3)
+	var head := _billboard(hm, 0.55 if v == SPARKLE else (0.7 if v == PLUME else 1.3))
 	head.visible = false
 	node.add_child(head)
 	var motes: GPUParticles3D = null
@@ -530,7 +556,7 @@ func _rebuild(r: Dictionary) -> void:
 	var pts: Array = r.pts
 	var rel := now - float(r.t0)
 	# Drop points that have already run their life.
-	while pts.size() > 2 and rel - float(pts[1][1]) > float(r.keep):
+	while String(r.variant) != PLUME and pts.size() > 2 and rel - float(pts[1][1]) > float(r.keep):
 		pts.pop_front()
 	var n := pts.size()
 	var mi: MeshInstance3D = r.mesh
@@ -538,6 +564,9 @@ func _rebuild(r: Dictionary) -> void:
 		_rebuild_glints(r)
 	if n < 2:
 		mi.mesh = null
+		return
+	if String(r.variant) == PLUME:
+		_rebuild_plume(r)
 		return
 	var strands := [-1.0]
 	if String(r.variant) == WEAVE or String(r.variant) == RITE:
@@ -576,6 +605,76 @@ func _rebuild(r: Dictionary) -> void:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	mi.mesh = mesh
+
+
+# How far above the shot's own path its trail is drawn, wu. The engine stands a
+# spark's sprite on its point (bottom-centre, docs/formats/hspr.md "The anchor";
+# the spark is anim 1, class 1), so its middle is half a sprite above the path.
+# These looks are centred on the line they are given, so the line goes up by that
+# much. A rite's stone shots (reinc_stone) keep the look they were chosen with.
+static func path_lift(spell: String, sprite_h_px: float, wu_per_px: float) -> float:
+	return 0.0 if spell == "reinc_stone" else 0.5 * sprite_h_px * wu_per_px
+
+
+# "plume": the chord of the points laid so far, and how far the path leaves it
+# at PLUME_BENDS even steps. Each step averages the points around it, so the
+# decoded jitter does not kink the trail. Once a game turn.
+static func plume_path(pts: Array) -> Dictionary:
+	var a: Vector3 = pts[0][0]
+	var chord: Vector3 = (pts.back()[0] as Vector3) - a
+	var length := chord.length()
+	var dir := chord / length if length > 1e-5 else Vector3.RIGHT
+	var sum: Array = []
+	var got: Array = []
+	for i in range(PLUME_BENDS):
+		sum.append(Vector3.ZERO)
+		got.append(0.0)
+	for e in pts:
+		var rel: Vector3 = (e[0] as Vector3) - a
+		var x := rel.dot(dir)
+		var f := clampf(x / maxf(length, 1e-5), 0.0, 1.0) * float(PLUME_BENDS - 1)
+		var off := rel - dir * x
+		var i := mini(int(f), PLUME_BENDS - 2)
+		sum[i] += off * (1.0 - (f - i))
+		got[i] += 1.0 - (f - i)
+		sum[i + 1] += off * (f - i)
+		got[i + 1] += f - i
+	var bend := PackedVector3Array()
+	var bulge := 0.0
+	for i in range(PLUME_BENDS):
+		var b: Vector3 = sum[i] / got[i] if got[i] > 1e-3 \
+				else (bend[i - 1] if i > 0 else Vector3.ZERO)
+		bend.append(b)
+		bulge = maxf(bulge, b.length())
+	return {"start": a, "dir": dir, "length": length, "bend": bend, "bulge": bulge}
+
+
+func _rebuild_plume(r: Dictionary) -> void:
+	var path := plume_path(r.pts)
+	r.path = path
+	var mat: ShaderMaterial = r.mat
+	mat.set_shader_parameter("p_start", path.start)
+	mat.set_shader_parameter("dir", path.dir)
+	mat.set_shader_parameter("bend", path.bend)
+	mat.set_shader_parameter("bend_len", path.length)
+	mat.set_shader_parameter("bulge", path.bulge)
+	var mi: MeshInstance3D = r.mesh
+	if not (mi.mesh is BoxMesh):
+		mi.mesh = BoxMesh.new()
+	# The shader works in world space; the node only carries the bounds.
+	mi.custom_aabb = AABB(path.start, Vector3.ZERO) \
+			.expand(r.pts.back()[0]).grow(2.0 + float(path.bulge))
+
+
+# Every drawn frame in flight: how far along the chord the head has come.
+func _plume_head(r: Dictionary, at: Vector3) -> void:
+	if not r.has("path"):
+		return
+	var path: Dictionary = r.path
+	(r.mat as ShaderMaterial).set_shader_parameter("flown",
+			maxf((at - (path.start as Vector3)).dot(path.dir), 0.0))
+	(r.mesh as MeshInstance3D).visible = true
+
 
 
 # "sparkle": one glint per live trail point (<= 140 for a spell's seven-turn
@@ -643,9 +742,12 @@ func _billboard(mat: ShaderMaterial, size: float) -> MeshInstance3D:
 
 
 # A one-off flash: the launch at the muzzle, the arrival at the end.
-func _flash(at: Vector3, tint: Array, life: float, s0: float, s1: float, k: float) -> void:
+func _flash(at: Vector3, tint: Array, life: float, s0: float, s1: float, k: float,
+		soft := false) -> void:
 	var m := ShaderMaterial.new()
-	m.shader = load(FLASH_SHADER)
+	m.shader = load(GLOW_SHADER if soft else FLASH_SHADER)
+	if soft:
+		m.set_shader_parameter("ground", 1.0)
 	m.set_shader_parameter("c_hot", tint[0])
 	m.set_shader_parameter("c_rim", tint[1])
 	m.set_shader_parameter("rays", 0.5)
@@ -673,7 +775,7 @@ func _impact(r: Dictionary, at: Vector3) -> void:
 		# A glint, not a blast: a small flash and a few sparks let go.
 		_flash(at, tint, 0.3, 0.4, 1.4, 1.0)
 	else:
-		_flash(at, tint, 0.38, 0.8, 3.2, 1.5)
+		_flash(at, tint, 0.38, 0.8, 3.2, 1.5, String(r.variant) == PLUME)
 	if String(r.variant) == RIBBON:
 		return
 	var count := 10 if String(r.variant) == SPARKLE else 28
@@ -681,7 +783,8 @@ func _impact(r: Dictionary, at: Vector3) -> void:
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
 	pm.emission_sphere_radius = 0.08
 	pm.direction = Vector3(0, 1, 0)
-	pm.spread = 180.0
+	# The plume's sparks all leap up off the land; half of a round spray is under it.
+	pm.spread = 75.0 if String(r.variant) == PLUME else 180.0
 	pm.initial_velocity_min = 1.5
 	pm.initial_velocity_max = 4.5
 	pm.gravity = Vector3(0, -6.0, 0)

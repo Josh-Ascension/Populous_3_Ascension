@@ -71,10 +71,15 @@ static func fill(mm: MultiMesh, bodies: Array, rng: RandomNumberGenerator) -> vo
 	mm.instance_count = bodies.size()
 	for i in range(bodies.size()):
 		var b: Array = bodies[i]
-		var h := float(b[2]) * TALL
-		var w := float(b[2]) * WIDE * float(b[3])
-		var foot: Vector3 = b[0]
-		var bas := Basis(Vector3.UP, rng.randf() * TAU) * Basis.from_scale(Vector3(w, h, w))
-		mm.set_instance_transform(i, Transform3D(bas, foot - Vector3(0, h * 0.03, 0)))
-		mm.set_instance_custom_data(i, Color(rng.randf() * 40.0, float(b[1]), 0.0,
-			rng.randf_range(0.85, 1.0)))
+		place(mm, i, b[0], float(b[2]), float(b[3]), rng.randf() * TAU,
+			Color(rng.randf() * 40.0, float(b[1]), 0.0, rng.randf_range(0.85, 1.0)))
+
+
+# One of them: `data` is (its own phase, the height fraction it lights at, -, strength).
+static func place(mm: MultiMesh, i: int, foot: Vector3, height: float, wide: float,
+		yaw: float, data: Color) -> void:
+	var h := height * TALL
+	var w := height * WIDE * wide
+	var bas := Basis(Vector3.UP, yaw) * Basis.from_scale(Vector3(w, h, w))
+	mm.set_instance_transform(i, Transform3D(bas, foot - Vector3(0, h * 0.03, 0)))
+	mm.set_instance_custom_data(i, data)

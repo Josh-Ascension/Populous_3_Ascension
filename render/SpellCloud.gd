@@ -36,6 +36,8 @@ const STYLES := preload("res://render/SpellCloudStyles.gd")
 const SHADOW := preload("res://render/spell_cloud_shadow.gdshader")
 const BANDS := preload("res://render/spell_cloud_bands.gdshader")
 const RAIN := preload("res://render/spell_cloud_rain.gdshader")
+const HEAD := preload("res://render/spell_thunderhead.gdshader")
+const CloudVolume := preload("res://render/CloudVolume.gd")
 
 # Settings.spell_clouds != "original", pushed by Main every frame so a spell in
 # progress swaps on its next frame.
@@ -55,6 +57,10 @@ static var thunder_tower := true
 # Dev-only (THUNDER_CLOUD_RENDER set): the render comparison sheet wants the storm's
 # cloud alone, so a bolt's own flash-cloud is not built.
 static var dev_no_bolt := false
+
+# Settings.bolt_cloud == "volume", pushed by Main: a bolt falls out of a small
+# thunderhead with real depth (spell_thunderhead.gdshader) instead of flat puffs.
+static var bolt_volume := true
 
 const FLASH_S := 0.35
 const NOISE_N := 256
@@ -103,6 +109,8 @@ var _seed := 0.0
 var _kind := ""            # "deck" / "tower": a Thunderstorm cloud shown by thunder_tower
 var _xmats: Array = []     # DEV-ONLY alternative rendering (THUNDER_CLOUD_RENDER): its materials
 var _render := 0
+var _head: ShaderMaterial = null   # the bolt's thunderhead
+var _strokes: Array = []           # ...and the strokes that light it: [when, how bright, where]
 
 
 # --- construction ------------------------------------------------------------
@@ -293,6 +301,12 @@ static func hurricane_shadow(r_eye: float, r_out: float, shadow: float) -> Node3
 static func bolt(seed_v: float, big := 1.0) -> Node3D:
 	if dev_no_bolt:
 		return build({"radius": 0.1, "count": 0, "life": 0.05, "self_place": true})
+	if bolt_volume and not CloudVolume.textures().is_empty():
+		var n: Node3D = build({"radius": 3.1 * big, "count": 0, "base": 0.0, "thick": 1.4 * big,
+			"life": 2.0, "grow": 0.2, "fade": 1.15, "shadow": 0.4, "seed": seed_v,
+			"self_place": true})
+		n._make_head(big * 1.2)
+		return n
 	# Feedback, 2026-11-09: v2's 2.8 wu / 2.8 s read as a lingering lump; smaller,
 	# finer puffs and a short life keep it a brief flash-cloud over the bolt.
 	return build({"radius": 1.9 * big, "count": 40, "base": 0.0, "thick": 0.55 * big,
@@ -926,6 +940,90 @@ func _setup(o: Dictionary) -> void:
 		flash(1.0)
 
 
+# The bolt's thunderhead: a heap of lumps, broad and flat below, one or two crowns
+# above, no two alike (from the seed), and the strokes that light it from inside.
+static func head_lumps(seed_v: float, big := 1.0) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(seed_v * 1000.0) + 29
+	var out: Array = [Vector4(0.0, 0.40, 0.0, 1.45)]
+	var turn := rng.randf() * TAU
+	for i in range(4):
+		var a := turn + (float(i) + rng.randf_range(-0.3, 0.3)) * TAU / 4.0
+		var r := rng.randf_range(1.25, 1.75)
+		out.append(Vector4(cos(a) * r, rng.randf_range(0.18, 0.36), sin(a) * r, rng.randf_range(0.9, 1.2)))
+	for i in range(2):
+		var a := turn + PI * float(i) + rng.randf()
+		out.append(Vector4(cos(a) * 0.6, rng.randf_range(0.95, 1.3), sin(a) * 0.6, rng.randf_range(0.75, 1.0)))
+	for i in range(out.size()):
+		out[i] *= big
+	return out
+
+
+func _make_head(big: float) -> void:
+	var lumps := head_lumps(_seed, big)
+	var lo := Vector3.INF
+	var hi := -Vector3.INF
+	for l: Vector4 in lumps:
+		var c := Vector3(l.x, l.y, l.z)
+		lo = lo.min(c - Vector3.ONE * l.w * 1.2)
+		hi = hi.max(c + Vector3.ONE * l.w * 1.2)
+	lo.y = maxf(lo.y, -0.55 * big)
+	_head = ShaderMaterial.new()
+	_head.shader = HEAD
+	_head.render_priority = 2
+	var tex := CloudVolume.textures()
+	_head.set_shader_parameter("vol_shape", tex[0])
+	_head.set_shader_parameter("vol_detail", tex[1])
+	_head.set_shader_parameter("lumps", lumps)
+	_head.set_shader_parameter("box_lo", lo)
+	_head.set_shader_parameter("box_hi", hi)
+	_head.set_shader_parameter("seed", fposmod(_seed * 0.618, 1.0))
+	_head.set_shader_parameter("read_cap", 0.75)
+	_head.set_shader_parameter("near_fade", Vector2(2.0, 5.0))
+	var mi := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3.ONE
+	mi.mesh = box
+	mi.material_override = _head
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.custom_aabb = AABB(lo, hi - lo)
+	mi.extra_cull_margin = 40.0
+	add_child(mi)
+	# The stroke itself, its two return strokes, then a last glow or two wandering off.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(_seed * 1000.0) + 71
+	_strokes = [[0.0, 3.4, Vector3(0.0, 0.25, 0.0) * big], [0.13, 2.6, Vector3(0.0, 0.35, 0.0) * big]]
+	for w in [0.34, 0.62, 0.98]:
+		var l: Vector4 = lumps[rng.randi_range(1, lumps.size() - 1)]
+		_strokes.append([w + rng.randf() * 0.12, rng.randf_range(1.1, 2.2), Vector3(l.x, l.y + 0.1, l.z)])
+	_light_head(0.0)          # lit on the very frame the bolt falls
+
+
+func _light_head(t: float) -> void:
+	var lights := stroke_light(_strokes, t)
+	_head.set_shader_parameter("glow_a", lights[0])
+	_head.set_shader_parameter("glow_b", lights[1])
+	_head.set_shader_parameter("shown", clampf(0.6 + t / grow_s, 0.0, 1.0))
+	_head.set_shader_parameter("gone", smoothstep(life - fade_s, life, t))
+
+
+# The two brightest strokes at `t` seconds: (where, how bright) each.
+static func stroke_light(strokes: Array, t: float) -> Array:
+	var out: Array = [Vector4(), Vector4()]
+	for s in strokes:
+		var dt: float = t - float(s[0])
+		if dt < 0.0:
+			continue
+		var p: Vector3 = s[2]
+		var v := Vector4(p.x, p.y, p.z, float(s[1]) * exp(-dt * 11.0))
+		if v.w > out[0].w:
+			out[1] = out[0]
+			out[0] = v
+		elif v.w > out[1].w:
+			out[1] = v
+	return out
+
+
 # --- Main's / the owner's calls ------------------------------------------------
 
 # Self-placed: stand at grid (fx, fy), `h` wu up. fx/fy are the same grid
@@ -1111,7 +1209,7 @@ func _apply(delta: float) -> void:
 	var fwd := Vector2(f.x, -f.y)
 	var right := Vector2(f.y, f.x)
 	var k := GlobeMesh.curve_k if GlobeMesh.flat else 0.0
-	for m: ShaderMaterial in [_mat, _smat, _bmat, _rmat] + _xmats:
+	for m: ShaderMaterial in [_mat, _smat, _bmat, _rmat, _head] + _xmats:
 		if m == null:
 			continue
 		m.set_shader_parameter("curve_k", k)
@@ -1136,6 +1234,9 @@ func _apply(delta: float) -> void:
 			m.set_shader_parameter("shown", shown)
 			m.set_shader_parameter("fade", fd)
 			m.set_shader_parameter("flash", fl)
+	if _head != null:
+		_light_head(t)
+		_head.set_shader_parameter("fade", _fade)
 	if _bmi != null:
 		_bmi.visible = enabled and (not _switch or not hurricane_puffs or _mmi == null)
 	if _rmi != null:

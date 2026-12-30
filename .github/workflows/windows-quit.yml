@@ -38,7 +38,7 @@ jobs:
           curl -fsSL --retry 3 -o b.zip https://github.com/Josh-Ascension/Populous_3_Ascension/releases/download/v0.1.0-beta.2/PopulousAscension-8f6f2331-windows.zip
           echo "3885ce88dfbfb4de243c35c298c45f231717734bd9b1a190d7b23ef275acba9f  b.zip" | sha256sum -c
           7z x -y b.zip > /dev/null && rm b.zip
-          curl -fsSL --retry 3 -o g.zip https://github.com/godotengine/godot/releases/download/4.6.3-stable/Godot_v4.6.3-stable_win64.exe.zip
+          curl -fsSL --retry 3 -o g.zip https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_win64.exe.zip
           7z x -y -ogodot g.zip > /dev/null; ls godot PopulousAscension
       - name: Convert the game where the game keeps it
         run: |
@@ -54,7 +54,7 @@ jobs:
           echo '{"id": "quittest", "date": "2026-12-16"}' > "$S/build_info.json"
           git show HEAD:gamedata/level_variants.json > "$S/release/level_variants.json"
           cp -r "$RUNNER_TEMP/PopulousAscension" "$RUNNER_TEMP/Hook"; rm "$RUNNER_TEMP/Hook/PopulousAscension.pck"
-          "$RUNNER_TEMP"/godot/Godot_v4.6.3-stable_win64_console.exe --headless --path "$(cygpath -w "$S")" \
+          "$RUNNER_TEMP"/godot/Godot_v4.8-stable_win64_console.exe --headless --path "$(cygpath -w "$S")" \
             --export-pack "Windows (tester)" "$(cygpath -w "$RUNNER_TEMP/Hook/PopulousAscension.pck")" > "$RUNNER_TEMP/export.log" 2>&1 || true
           ls -l "$RUNNER_TEMP/Hook"; [ -s "$RUNNER_TEMP/Hook/PopulousAscension.pck" ] || { tail -40 "$RUNNER_TEMP/export.log"; exit 1; }
       - name: Start and exit, every way

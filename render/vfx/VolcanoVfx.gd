@@ -34,6 +34,7 @@ extends Node3D
 # so it spreads, cools and goes out exactly as the sim's fire does.
 
 const FireKit = preload("res://render/vfx/FireKit.gd")
+const SimSmoke = preload("res://render/vfx/SimSmoke.gd")
 const BlastVfx = preload("res://render/BlastVfx.gd")
 const GlobeMesh = preload("res://render/GlobeMesh.gd")
 const PopWorld = preload("res://sim/World.gd")
@@ -62,6 +63,8 @@ const BURN_FIRE := 128           # the burn byte's fire half
 const COLD_FADE_S := 25.0        # s the cooled basalt skin lingers once all is out (OURS)
 
 var variant := ORIGINAL
+var sim := false                 # Settings.fire_smoke = "volume": simulated ash, bursts and bombs on fire
+var _bursts: Array = []          # [node, material, age, life, from size, to size]
 var _time := 0.0
 var _vols := {}                  # Vector2i(cx, cy) -> volcano dict
 var _trails := {}                # "f<id>" / "r<id>" -> trail dict
@@ -70,22 +73,30 @@ var _sky_mat: ShaderMaterial = null
 var _terrain_mat: Material = null
 var _last_turn := -1
 var _frac := 0.0
+var high := false                # Settings.quality = "high": the flow's lit surface
+var rays := false                # ...under traced sun shadows
 
 
 # Nothing erupting, flying or lit: Main skips update() while this holds and
 # no spell is active (no per-frame work when idle).
 func is_idle() -> bool:
-	return _vols.is_empty() and _trails.is_empty() and _sky_layer == null
+	return _vols.is_empty() and _bursts.is_empty() and _trails.is_empty() and _sky_layer == null
 
 
 func update(delta: float, main) -> void:
 	var v := String(main.settings.volcano_vfx) if main.settings != null else ORIGINAL
-	if v != variant:
+	if v != variant or SimSmoke.on != sim:
 		clear()
 		variant = v
+		sim = SimSmoke.on
 	if variant == ORIGINAL:
 		return
 	_time += delta
+	high = String(main.settings.quality) == "high" and GlobeMesh.flat
+	rays = high and main.get("_sun_rays") != null
+	for vol in _vols.values():
+		if vol.has("field"):
+			vol["field"].set_high(high, rays)
 	_terrain_mat = main.terrain_mat
 	var spells = main.spells
 	var w: PopWorld = main.world
@@ -128,6 +139,7 @@ func update(delta: float, main) -> void:
 		_apply(vol, w, delta)
 	if variant != LAVA:
 		_tick_trails(delta, main)
+	_tick_bursts(delta)
 	_tick_sky(main)
 
 
@@ -144,6 +156,10 @@ func clear() -> void:
 		if is_instance_valid(t["node"]):
 			(t["node"] as Node).queue_free()
 	_trails.clear()
+	for b in _bursts:
+		if is_instance_valid(b[0]):
+			(b[0] as Node).queue_free()
+	_bursts.clear()
 	if _sky_layer != null and is_instance_valid(_sky_layer):
 		_sky_layer.queue_free()
 	_sky_layer = null
@@ -161,6 +177,7 @@ func _make_volcano(key: Vector2i) -> Dictionary:
 	# The lava field: one mesh, rebuilt when the burning ground changes.
 	if variant == FLOW:
 		var f = LavaFlowField.new(node, key.x, key.y, FLOW_BOX)
+		f.set_high(high, rays)
 		vol["field"] = f
 		vol["lava"] = f.mat
 		vol["lava_mi"] = f.mi
@@ -203,7 +220,11 @@ func _make_volcano(key: Vector2i) -> Dictionary:
 	vol["haze_mi"] = FireKit.billboard(node, hz, 6.0)
 	# The ash plume: big dark puffs rising high and leaning downwind.
 	var em: Dictionary = vol["emit"]
-	em["ash"] = FireKit.particles(node, 70, 7.0,
+	if sim:
+		vol["column"] = SimSmoke.make(node, {"height": 11.0, "r0": 1.6, "r1": 4.4, "solid": 13.0, "lean": 0.34,
+			"c_smoke": Color(0.40, 0.36, 0.34), "c_shade": Color(0.085, 0.075, 0.08), "warm": 0.5})
+	else:
+		em["ash"] = FireKit.particles(node, 70, 7.0,
 			FireKit.smoke_pm(Vector3(0.5, 0.2, 0.5), 3.2, 14.0,
 				Color(0.20, 0.17, 0.16, 0.8), Vector3(0.45, -0.05, -0.25)),
 			2.6, "smoke", false, 1.0, VfxKit.ATMOSPHERE)
@@ -397,7 +418,7 @@ func _apply(vol: Dictionary, w: PopWorld, delta: float) -> void:
 	if _terrain_mat != null:
 		FireKit.copy_curve(_terrain_mat, vol["glow"])
 	if vol.has("field"):
-		vol["field"].set_frame(_frac, _time, _terrain_mat)
+		vol["field"].set_frame(_frac, _terrain_mat)
 	else:
 		var lm: ShaderMaterial = vol["lava"]
 		if _terrain_mat != null:
@@ -432,7 +453,7 @@ func _apply(vol: Dictionary, w: PopWorld, delta: float) -> void:
 		# A GLOW AT THE VENT, not a wash: the light multiplies the surface colour by
 		# (1 + lit), so a peak above ~1.2 over a radius wider than the cone painted
 		# the whole cone one flat red and buried the per-bomb and per-flow lights.
-		VfxLights.peak(int(vol["lid"]), 0.2 + 1.0 * heat)
+		VfxLights.peak(int(vol["lid"]), 0.2 + (0.6 if vol.has("field") else 1.0) * heat)
 		VfxLights.set_radius_of(int(vol["lid"]), 5.0 + 3.0 * clampf(molten + rise, 0.0, 1.0))
 	elif int(vol.get("lid", -1)) >= 0:
 		VfxLights.kill(int(vol["lid"]))
@@ -462,7 +483,9 @@ func _apply(vol: Dictionary, w: PopWorld, delta: float) -> void:
 		vol["kicked"] = true
 		CameraImpulse.kick_at(0.55, float(cx), float(cy))
 	var gm: ShaderMaterial = vol["glow"]
-	gm.set_shader_parameter("intensity", gi * 1.1)
+	# Over the flow it is a hint: the lava is bright enough, and at full strength
+	# the glow painted the whole cone pink and its pale rim white.
+	gm.set_shader_parameter("intensity", gi * (0.25 if vol.has("field") else 1.1))
 	gm.set_shader_parameter("time_s", _time)
 	# The crater glow.
 	var cm: ShaderMaterial = vol["crater"]
@@ -470,7 +493,7 @@ func _apply(vol: Dictionary, w: PopWorld, delta: float) -> void:
 	cm.set_shader_parameter("intensity", ci)
 	cm.set_shader_parameter("time_s", _time)
 	var cmi: Node3D = vol["crater_mi"]
-	cmi.visible = ci > 0.01
+	cmi.visible = ci > 0.01 and not vol.has("column")
 	cmi.position = vent + Vector3(0, 0.5, 0)
 	cmi.scale = Vector3.ONE * lerpf(1.6, 3.0, molten)
 	vol["sky"] = maxf(rise, molten) * fade_out if live or el < TURNS + 60.0 else 0.0
@@ -485,11 +508,26 @@ func _apply(vol: Dictionary, w: PopWorld, delta: float) -> void:
 	_emit(em["steam"], live and el >= 40.0 and el < TURNS, vent + Vector3(0, 0.3, 0))
 	# The plume rises from above the vent, so the sim's lava splats below it
 	# stay readable.
-	_emit(em["ash"], live and el >= CONE_FIRST + 4.0, vent + Vector3(0, 1.3, 0))
+	if vol.has("column"):
+		var col: MeshInstance3D = vol["column"]
+		col.position = vent + Vector3(0, 0.1, 0)
+		SimSmoke.drive(col, _time, 1.0 if el >= CONE_FIRST + 4.0 and el < TURNS + 45.0 else 0.0,
+			(el - CONE_FIRST - 4.0) / 12.0, (el - TURNS) / 12.0)
+		# The plug keeps blowing itself apart: a burst every half second or so.
+		if live and el >= LAVA_FROM - 12.0 and el < CONE_LAST + 16.0 and _time >= float(vol.get("next", 0.0)):
+			var n := int(vol.get("blown", 0))
+			vol["blown"] = n + 1
+			vol["next"] = _time + 0.38 + 0.4 * fposmod(float(n) * 0.618, 1.0)
+			var a := float(n) * 2.4
+			_burst(vent + Vector3(cos(a) * 0.55, 0.0, sin(a) * 0.55), float(n) * 1.7 + float(cx),
+				2.1, 2.6 + 1.4 * fposmod(float(n) * 0.37, 1.0))
+	else:
+		_emit(em["ash"], live and el >= CONE_FIRST + 4.0, vent + Vector3(0, 1.3, 0))
 	_emit(em["fountain"], live and el >= LAVA_FROM - 2.0 and el < CONE_LAST + 12.0,
 			vent + Vector3(0, 0.2, 0))
 	# The plume thins once the eruption is over.
-	(em["ash"] as GPUParticles3D).amount_ratio = 1.0 if el < CONE_LAST else 0.5
+	if em.has("ash"):
+		(em["ash"] as GPUParticles3D).amount_ratio = 1.0 if el < CONE_LAST else 0.5
 
 
 func ci_for_light(magma: float, molten: float, fade_out: float) -> float:
@@ -500,6 +538,56 @@ func _emit(p: GPUParticles3D, on: bool, at: Vector3) -> void:
 	p.position = at
 	if p.emitting != on:
 		p.emitting = on
+
+
+# --- simulated bursts ------------------------------------------------------------
+
+func _burst(at: Vector3, seed: float, life: float, size: float) -> void:
+	var m := SimSmoke.burst_material(seed)
+	var n := FireKit.billboard(self, m, size * 0.65)
+	n.position = at
+	_bursts.append([n, m, 0.0, life, size * 0.65, size])
+
+
+func _tick_bursts(delta: float) -> void:
+	var keep: Array = []
+	for b in _bursts:
+		b[2] = float(b[2]) + delta
+		var t := float(b[2]) / float(b[3])
+		if t >= 1.0:
+			(b[0] as Node).queue_free()
+			continue
+		(b[1] as ShaderMaterial).set_shader_parameter("age", t)
+		(b[0] as Node3D).scale = Vector3.ONE * lerpf(float(b[4]), float(b[5]), 1.0 - (1.0 - t) * (1.0 - t))
+		keep.append(b)
+	_bursts = keep
+
+
+# Main asks before it draws a fireball's own sprites (its puffs and its landing).
+func owns_bombs() -> bool:
+	return sim and variant != ORIGINAL and variant != LAVA
+
+
+# Main asks before it draws a lava blob's own sprite (Main._spell_fx "splat"): the
+# flow look throws a small burst there instead. False = Main draws the sprite.
+# SPATTERS at once at most; past that a blob is let go, there are plenty.
+const SPATTERS := 4
+
+
+func take_splat(w: PopWorld, fx: float, fy: float) -> bool:
+	if variant != FLOW or not sim:
+		return false
+	var live := 0
+	for b in _bursts:
+		live += 1 if float(b[5]) < 2.0 else 0
+	if live < SPATTERS:
+		_burst(GlobeMesh.cell_pos_f(w, fx, fy) + Vector3.UP * 0.1, fx * 1.7 + fy, 0.9, 1.7)
+	return true
+
+
+# A fireball has landed at `at`.
+func bomb_landed(at: Vector3, big: bool, seed: float) -> void:
+	_burst(at, seed, 1.9, 4.0 if big else 2.8)
 
 
 # --- trails on the fireballs and rocks -----------------------------------------
@@ -513,6 +601,7 @@ func _tick_trails(delta: float, main) -> void:
 			continue
 		var key := "f%d" % int(id)
 		seen[key] = true
+		(n as Node3D).visible = not sim
 		_trail_at(key, (n as Node3D).global_position, true)
 	var rk: Dictionary = main._rock_nodes
 	for id in rk:
@@ -533,6 +622,9 @@ func _tick_trails(delta: float, main) -> void:
 				(p as GPUParticles3D).emitting = false
 			if t.has("halo"):
 				(t["halo"] as Node3D).visible = false
+			if t.has("path"):
+				t["rock"].visible = false
+				t["path"].mat.set_shader_parameter("after", float(t["dead"]))
 			if not bool(t.get("stamped", false)) and t.has("last"):
 				# OURS (ground_scars): a bomb that has landed leaves a spatter mark.
 				t["stamped"] = true
@@ -570,6 +662,13 @@ func _trail_at(key: String, at: Vector3, fire: bool) -> void:
 		gp.position = at
 		if gp.emitting != flying:
 			gp.emitting = flying
+	if t.has("path"):
+		var tr: SimSmoke.Trail = t["path"]
+		if flying:
+			tr.note(at, _time)
+		(t["rock"] as Node3D).position = at
+		(t["head"] as ShaderMaterial).set_shader_parameter("time_s", _time)
+		(t["head"] as ShaderMaterial).set_shader_parameter("back", tr.back())
 	if t.has("halo"):
 		var h: Node3D = t["halo"]
 		h.position = at + Vector3(0, 0.15, 0)
@@ -580,6 +679,14 @@ func _make_trail(fire: bool) -> Dictionary:
 	var node := Node3D.new()
 	add_child(node)
 	var emit: Array = []
+	if sim and fire:
+		var rock := Node3D.new()
+		node.add_child(rock)
+		var sd := fposmod(float(node.get_instance_id() % 997) * 0.37, 17.0)
+		emit.append(FireKit.particles(node, 16, 0.6, FireKit.ember_pm(0.08, 0.1, 0.6, 180.0, 1.0),
+			0.1, "dot", true, 1.8, VfxKit.SECONDARY))
+		return {"node": node, "emit": emit, "rock": rock, "head": SimSmoke.rock(rock, sd, 1.7),
+			"path": SimSmoke.Trail.new(node, sd, 1.3)}
 	var smk := FireKit.particles(node, 24 if fire else 14, 1.6 if fire else 1.2,
 			FireKit.smoke_pm(Vector3(0.05, 0.05, 0.05), 0.25, 60.0,
 				Color(0.20, 0.16, 0.15, 0.6) if fire else Color(0.30, 0.27, 0.25, 0.5),
@@ -649,6 +756,8 @@ func prewarm(at: Vector3) -> void:
 	q.position = at
 	var q2 := FireKit.billboard(node, vol["glow"], 0.01)
 	q2.position = at
+	if sim:
+		_burst(at, 0.0, 0.4, 0.01)
 	var t := _make_trail(true)
 	for c in (t["node"] as Node).get_children():
 		if c is Node3D:

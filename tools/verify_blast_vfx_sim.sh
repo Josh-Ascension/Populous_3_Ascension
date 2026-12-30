@@ -10,7 +10,7 @@
 # sim is held repeatable with --deterministic, as verify_save_roundtrip.sh does.
 set -uo pipefail
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}"
+GODOT="${GODOT:-$("$(dirname "${BASH_SOURCE[0]}")/godot_bin.sh")}"
 LEVEL="${1:-2001}"
 BLAST="${2:-66,56,100}"
 END_T="${3:-220}"

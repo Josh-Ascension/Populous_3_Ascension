@@ -450,6 +450,7 @@ func _person_case(t: Dictionary, p: Dictionary) -> void:     # 0x50f6d9..0x50f7b
 	var left := _eject_first(p)
 	if (int(p.get("flags", 0)) & Person.FLAG_LOCKED) != 0:
 		return
+	_take_from_slide(p)
 	people.set_state(p, STATE_WHIRLWIND)
 	if not victims.has(p):
 		victims.append(p)
@@ -816,6 +817,18 @@ func _flight_turn(p: Dictionary) -> void:
 			on_settle.call(p)
 
 
+# ONE thrown bit, ONE physics (`+0x0c & 0x80000`, FUN_004e6d00 at 0x4d32d6).
+# Ours has two drivers for it: this victim list and MoverPass's slide down bad
+# ground. A person knocked or picked up WHILE sliding is this list's from here,
+# with the velocity and height he already has. Left marked `mv_slide`, both
+# moved him every turn, and once the flight had handed him back (Main drops
+# px/py/pz) the slide went on reading a position that was gone: a script error
+# a turn, and a man stuck under physics (a Volcano on a crowded slope).
+static func _take_from_slide(p: Dictionary) -> void:
+	p.erase("mv_slide")
+	p.erase("mv_fall")
+
+
 # Something else threw this person (the Blast shockwave, sim/Shockwave.gd):
 # velocities are already set; the flight, the landing and its fall damage are
 # the same thrown-person turn (FUN_004e6d00's 0x80000 branch) the tornado's
@@ -833,6 +846,7 @@ func launch(p: Dictionary, owner: int, by_order := -1) -> void:
 	if (int(p.get("flags", 0)) & FLAG_FROZEN) != 0:
 		_latch(p, owner)
 		return
+	_take_from_slide(p)
 	p["thrown"] = true
 	WalkCast.drop_drawn(p)       # drawn from px/py from here (Main._draw_fighter / _draw_tossed)
 	p["flags"] = int(p["flags"]) | Person.FLAG_KNOCKED     # +0x0c |= 0x2000 (0x50b490 ...)

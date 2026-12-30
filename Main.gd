@@ -91,6 +91,7 @@ const GroundMarkers = preload("res://render/GroundMarkers.gd")
 const BuildingDebris = preload("res://render/BuildingDebris.gd")
 const AscensionDebris = preload("res://render/AscensionDebris.gd")
 const DebrisDress = preload("res://render/vfx/DebrisDress.gd")
+const BuildingCollapse = preload("res://render/BuildingCollapse.gd")
 const DebrisFlight = preload("res://sim/DebrisFlight.gd")
 const EffectPiece = preload("res://sim/EffectPiece.gd")
 const BuildingDrown = preload("res://render/BuildingDrown.gd")
@@ -108,6 +109,7 @@ const Footprints = preload("res://render/Footprints.gd")
 const LightningBolt = preload("res://sim/LightningBolt.gd")
 const Spells = preload("res://sim/Spells.gd")
 const MeteorStrike = preload("res://sim/MeteorStrike.gd")    # Ascension custom spell (OURS)
+const SpellTrail = preload("res://render/vfx/SpellTrail.gd")
 const MeteorVfx = preload("res://render/MeteorVfx.gd")
 const CamShake = preload("res://sim/CamShake.gd")
 const Victory = preload("res://sim/Victory.gd")
@@ -1465,8 +1467,15 @@ func _ready() -> void:
 		var sm = load("res://tools/ShaderManifest.gd").new()
 		sm.out_path = LaunchArgs.user_args()[sm_at + 1]
 		add_child(sm)
+	var rd_at := LaunchArgs.user_args().find("--ray-dump")     # tools/raytrace/trace.sh
+	if rd_at >= 0:
+		var rdump = load("res://tools/raytrace/RayDump.gd").new()
+		rdump.spec = LaunchArgs.user_args()[rd_at + 1]
+		add_child(rdump)
 	if GraphicsPrep.wanted(settings):
 		_graphics_prep = GraphicsPrep.new()
+		_graphics_prep.high = GraphicsPrep.is_high(settings)
+		_graphics_prep.rays = GraphicsPrep.is_rayed(settings)
 		add_child(_graphics_prep)
 		_prep_hold(true)
 		await _graphics_prep.compile_shaders()
@@ -1795,7 +1804,6 @@ func _open_front_end() -> void:
 	debug_menu.curve_scale_changed.connect(func(v): settings.curve_scale = v)
 	debug_menu.level_chosen.connect(_play_level)
 	debug_menu.look_chosen.connect(_set_look.bind(false))   # OURS: no level up yet
-	debug_menu.look_key_chosen.connect(_set_look_key)
 	var layer := CanvasLayer.new()
 	layer.layer = 10
 	add_child(layer)
@@ -2728,6 +2736,8 @@ func _sim_turn(delta: float) -> void:
 		_tick_pending_panel_clicks()
 	if not _pending_ignites.is_empty():
 		_tick_pending_ignites()
+	if not _pending_batters.is_empty():
+		_tick_pending_batters()
 	if not _pending_relief_dumps.is_empty():
 		_tick_relief_dumps()
 	if not _pending_fells.is_empty():
@@ -5253,20 +5263,26 @@ func _stepper_paused() -> bool:
 
 
 func _process(delta: float) -> void:
+	_curve_new_models()
 	if settings != null:
 		SpellCloud.enabled = String(settings.spell_clouds) != "original"
+		SpellCloud.bolt_volume = String(settings.bolt_cloud) == "volume"
 		SpellCloud.hurricane_puffs = String(settings.hurricane_clouds) != "bands"
 		SpellCloud.hurricane_style = String(settings.hurricane_clouds)
 		SpellCloud.thunder_tower = String(settings.thunder_clouds) != "deck"
+		SpellTrail.enabled = String(settings.spell_trails) == "on"
 		# The two building smokes' look (Settings.chimney_smoke / ruin_smoke):
 		# each live plume and column reads its static on its next drawn frame.
 		BuildingSmoke.ascension = String(settings.chimney_smoke) == "ascension"
 		SmokeColumnView.ascension = String(settings.ruin_smoke) == "ascension"
+		SmokeColumnView.SimSmoke.on = String(settings.fire_smoke) == "volume"
 		# The debris look (Settings.debris_style): a piece carrying an Ascension
 		# chunk draws it or its face polygon; the flip applies to pieces in flight.
 		var chunks_now := String(settings.debris_style) == "chunks"
 		if chunks_now != BuildingDebris.chunks_on:
 			_set_debris_chunks(chunks_now)
+		if not _collapses.is_empty():
+			_collapse_draw()
 	if _probe_on:
 		_clock_probe_frame()
 	# THE ENGINE'S FRAME ORDER (FUN_004a4960, level_start_order.md §2): the
@@ -5987,13 +6003,18 @@ var _terrain_build := "threaded"
 func _build_chunks(keys: Array, masks := {}) -> void:
 	if flat_world and _terrain_build == "threaded" and GlobeMesh.fast_flat \
 			and GlobeMesh.FAST_FLAT_EXACT:
-		var meshes := _chunk_builder.build_chunks(world, keys, true, masks)
+		var arrays := _chunk_builder.build_chunk_arrays(world, keys, true, masks)
 		for i in range(keys.size()):
 			var key: Vector2i = keys[i]
-			chunk_meshes[key.y][key.x] = meshes[i]
+			chunk_meshes[key.y][key.x] = GlobeMesh.mesh_from_arrays(arrays[i])
+			if _sun_rays != null:
+				_sun_rays.land(key, arrays[i][Mesh.ARRAY_VERTEX])
 		return
 	for key in keys:
 		chunk_meshes[key.y][key.x] = GlobeMesh.build_chunk(world, key.x, key.y)
+		if _sun_rays != null:
+			_sun_rays.land_meshes.erase(key)
+			_sun_rays.land_moved()
 
 
 func _rebuild_mesh() -> void:
@@ -7259,6 +7280,8 @@ func _sync_chunk_instances() -> void:
 				-float(uy * c) + GlobeMesh.CELL_SHIFT)
 	if ground_scatter != null:
 		ground_scatter.sync_ring(_ring, oc, c)
+	if _sun_rays != null:
+		_sun_rays.land_moved()
 
 
 # The textured material is the FAITHFUL one — it draws the original's own
@@ -7398,8 +7421,39 @@ func _setup_lighting() -> void:
 func _apply_shadows() -> void:
 	if sun_light == null:
 		return
-	sun_light.shadow_enabled = settings.shadows
-	if settings.shadows:
+	var hq := _hq()
+	_apply_sun_rays()
+	# OURS (Settings.quality "high"): the sun as the scene's real light. Its levels
+	# go with render/hq_light.gdshaderinc: energy * 0.64 (the sun's height) + the
+	# sky's ~0.38 = ~1.3 on flat open ground, a shade over the other looks.
+	sun_light.light_energy = 1.45 if hq else 1.15
+	_apply_sun_colour()
+	sun_light.light_angular_distance = 0.8 if _hq_part("soft") else 0.0   # softer the farther it falls
+	sun_light.shadow_blur = 1.0
+	if fill_light != null:
+		fill_light.visible = not hq
+	RenderingServer.directional_shadow_atlas_set_size(8192 if hq and _sun_rays == null else int(ProjectSettings.get_setting(
+		"rendering/lights_and_shadows/directional_shadow/size", 4096)), true)
+	RenderingServer.directional_soft_shadow_filter_set_quality(
+		RenderingServer.SHADOW_QUALITY_SOFT_HIGH if _hq_part("soft") else int(ProjectSettings.get_setting(
+		"rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality", 2)))
+	# Hills shade the valleys behind them; the other looks' terrain never casts.
+	for mi in (_all_terrain_instances() if flat_world else []):
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if _hq_part("hills") \
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sun_light.shadow_enabled = settings.shadows and (not hq or _hq_part("shadows") and _sun_rays == null)
+	if _sun_rays != null:
+		_sun_rays.on = settings.shadows
+	if hq:
+		sun_light.shadow_normal_bias = 1.2
+		sun_light.shadow_bias = 0.03
+		sun_light.directional_shadow_max_distance = 80.0
+		sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		sun_light.directional_shadow_split_1 = 0.22
+		sun_light.directional_shadow_split_2 = 0.36
+		sun_light.directional_shadow_split_3 = 0.58
+		sun_light.directional_shadow_blend_splits = true
+	elif settings.shadows:
 		if _ground_shadows_on():
 			# OURS: cast shadows on the UNLIT ground (terrain.gdshader
 			# TERRAIN_SHADOWS). Casters are the models, trees and 3D people;
@@ -7424,10 +7478,80 @@ func _apply_shadows() -> void:
 		_apply_ground_look(terrain_mat as ShaderMaterial)
 
 
+# OURS: the High quality sun takes some of its colour from the level's horizon.
+func _apply_sun_colour() -> void:
+	if sun_light != null:
+		sun_light.light_color = AscShade.sun_colour(str(settings.sky_theme)) if _hq() \
+			else Color(1.0, 0.96, 0.90)
+	if _hq() and terrain_mat is ShaderMaterial:
+		(terrain_mat as ShaderMaterial).set_shader_parameter("hq_sun_tint",
+			AscShade.sun_tint(str(settings.sky_theme)))
+
+
 # OURS: shadows on the unlit ground need the flat world (the sphere keeps the
 # old shaded-fallback meaning of Settings.shadows).
 func _ground_shadows_on() -> bool:
 	return settings.shadows and flat_world
+
+
+# OURS: the High quality look (Settings.quality) is on. Flat world only.
+func _hq() -> bool:
+	return settings != null and str(settings.quality) == "high" and flat_world
+
+
+# Harness only: `--hq-skip ssil,ssao,shadows,soft,hills` leaves parts of the High
+# quality look out, to see what each one costs and does.
+func _hq_part(part: String) -> bool:
+	var a := LaunchArgs.user_args()
+	var i := a.find("--hq-skip")
+	return _hq() and not (i >= 0 and i + 1 < a.size() and part in a[i + 1].split(","))
+
+
+# High's sun shadows TRACED in the place of the maps (Settings.sun_shadows,
+# render/SunRays.gd): there while High wants shadows and this Mac can.
+const SunRaysScript = preload("res://render/SunRays.gd")
+var _sun_rays = null
+
+
+func _apply_sun_rays() -> void:
+	var want: bool = _hq_part("shadows") and str(settings.sun_shadows) == "traced" \
+		and is_inside_tree() and SunRaysScript.available()
+	if want == (_sun_rays != null):
+		return
+	if want:
+		_sun_rays = SunRaysScript.new()
+		_sun_rays.main = self
+		add_child(_sun_rays)
+	else:
+		remove_child(_sun_rays)
+		_sun_rays.queue_free()
+		_sun_rays = null
+	print("SUN_SHADOWS ", "traced" if want else "maps")
+
+
+# The land's nodes for the tracer: [node, chunk] for each place in the ring.
+func land_ring() -> Array:
+	var out: Array = []
+	var n: int = GlobeMesh.CHUNKS
+	for j in range(RING):
+		for i in range(RING):
+			out.append([_ring[j][i], Vector2i(posmod(_ring_chunk.x + i - RING / 2, n),
+				posmod(_ring_chunk.y + j - RING / 2, n))])
+	return out
+
+
+# Where the sun stands, for everything that reads one.
+func _scene_sun() -> Vector3:
+	return AscShade.SUN_HIGH if _hq() else AscShade.sun_for(str(settings.one_sun))
+
+
+# The High quality look on or off, live: every lit surface's shader, the sun and
+# its shadows. The environment (occlusion, bounce) follows from LOOK_ENV_KEYS.
+func _apply_quality() -> void:
+	_apply_shadows()
+	_apply_model_shade()
+	if ground_scatter != null:
+		ground_scatter.set_high(_hq(), _sun_rays != null)
 
 
 # The 3D people cast onto the ground while ground shadows are on, and their
@@ -7862,6 +7986,21 @@ func _setup_environment() -> void:
 		env.ssao_power = 1.4
 		env.ssao_detail = 0.6
 
+	if _hq():
+		# OURS (Settings.quality "high"): the lit look's surfaces DO take ambient
+		# light, so occlusion reaches them; SSIL carries a lit surface's colour
+		# onto its neighbours (sunlit grass under an eave).
+		env.ssao_enabled = settings.ssao and _hq_part("ssao")
+		env.ssao_radius = 0.9
+		env.ssao_intensity = 2.2
+		env.ssao_power = 1.5
+		env.ssao_detail = 0.5
+		env.ssao_light_affect = 0.15
+		env.ssil_enabled = _hq_part("ssil")
+		env.ssil_radius = 3.0
+		env.ssil_intensity = 0.8
+		env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+
 	if settings.glow:
 		env.glow_enabled = true
 		env.glow_intensity = 0.40
@@ -8276,7 +8415,7 @@ static func sky_sun_view(sun: Vector3, basis: Basis) -> Vector2:
 
 
 func _update_sky_depth(ang: float) -> void:
-	var sun: Vector3 = AscShade.sun_for(str(settings.one_sun))
+	var sun: Vector3 = _scene_sun()
 	var v := sky_sun_view(sun, camera.global_transform.basis)
 	var s := Vector2(v.x * cos(ang) + v.y * sin(ang), v.y * cos(ang) - v.x * sin(ang))
 	sky_material.set_shader_parameter("cloud_sun", s)
@@ -8593,6 +8732,8 @@ func _update_camera_flat() -> void:
 		var sun_dir := (-up * 0.82 - north * 0.34 + east * 0.46).normalized()
 		if str(settings.one_sun) == "on":
 			sun_dir = (-up * 0.82 - north * 0.405 - east * 0.405).normalized()
+		if _hq():
+			sun_dir = -AscShade.SUN_HIGH
 		sun_light.look_at_from_position(focus - sun_dir * 60.0, focus, up)
 
 	_refresh_flat_anchor()
@@ -8612,6 +8753,31 @@ func _refresh_flat_anchor() -> void:
 	if _perf_every > 0:
 		_perf_anchor += Time.get_ticks_usec() - _perf_t
 		_perf_anchor_n += 1
+
+
+# Tell every model material this frame's curve.
+func _curve_models() -> void:
+	if models == null or not models.loaded:
+		return
+	var mf := GlobeMesh.curve_fwd
+	models.set_curve_frame(GlobeMesh.curve_k,
+		Vector2(GlobeMesh.origin.x, -GlobeMesh.origin.y),
+		Vector2(mf.y, mf.x), Vector2(mf.x, -mf.y),
+		GlobeMesh.curve_sinp, GlobeMesh.curve_cosp)
+	if models.ascension != null:
+		_curved_asc = models.ascension.materials().size()
+
+
+# An Ascension building loaded while the camera stands still brings materials that
+# were never told the curve: it stood unbent until the next camera move, and its
+# traced shadow, which takes the bend back out, fell on its own roof.
+var _curved_asc := 0
+
+
+func _curve_new_models() -> void:
+	if flat_world and models != null and models.loaded and models.ascension != null \
+			and models.ascension.materials().size() != _curved_asc:
+		_curve_models()
 
 
 func _refresh_flat_anchor_body() -> void:
@@ -8647,6 +8813,9 @@ func _refresh_flat_anchor_body() -> void:
 		ground_scatter.copy_frame(terrain_mat as ShaderMaterial)
 	if _earth_vfx != null and terrain_mat is ShaderMaterial:
 		_earth_vfx.on_frame(terrain_mat as ShaderMaterial)
+	if terrain_mat is ShaderMaterial:
+		FireKit.recurve(terrain_mat)
+		LavaFlowField.seat_all()
 	if not _rite_fx.is_empty() and terrain_mat is ShaderMaterial:
 		for e in _rite_fx:
 			(e["node"] as Node3D).call("on_frame", terrain_mat as ShaderMaterial)
@@ -8655,12 +8824,7 @@ func _refresh_flat_anchor_body() -> void:
 	# so a building tilts with the ground under it instead of riding one drop
 	# taken at its base cell. The node position keeps that base drop; the shader
 	# adds only the per-vertex difference. See render/model.gdshader.
-	if models != null and models.loaded:
-		var mf := GlobeMesh.curve_fwd
-		models.set_curve_frame(GlobeMesh.curve_k,
-			Vector2(GlobeMesh.origin.x, -GlobeMesh.origin.y),
-			Vector2(mf.y, mf.x), Vector2(mf.x, -mf.y),
-			GlobeMesh.curve_sinp, GlobeMesh.curve_cosp)
+	_curve_models()
 	# Standing things: position, plus the region cull — the engine only
 	# draws what stands inside the per-view region, so props past the rim
 	# must vanish WITH their ground (the old floating-buildings bug in
@@ -9364,7 +9528,7 @@ func _apply_cmdline_deform() -> void:
 					int(sg[3]) if sg.size() > 3 else 300)
 		if a[i] == "--stress-models" and i + 1 < a.size():
 			# Draw-cost bench (docs/ascension/README.md "Budgets"): family,N[,spacing]
-			# stands N render-only models (huts|buildings|trees|monuments|talons - the talons
+			# stands N render-only models (huts|smokehuts|buildings|trees|monuments|talons - the talons
 			# cycle owners 0..3) in a grid on land
 			# around the focus. Pair with --bench-frozen.
 			call_deferred("_stress_models", a[i + 1])
@@ -9850,6 +10014,17 @@ func _apply_cmdline_deform() -> void:
 			# the whole run, so a screenshot can show a row the 22-frame storm
 			# only passes through (render/SkyStorm.gd). -1 = off.
 			_storm_pin = int(a[i + 1])
+		if a[i] == "--batter" and i + 1 < a.size():
+			# Verification: wear the building covering cell x,y down to nothing.
+			#   --batter x,y[,tick[,every]]
+			# Every `every` ticks its damage accumulator is filled to the point
+			# where the next building turn takes one 100-point load, as warriors
+			# hitting it would; everything after that is the game's own.
+			var bt := a[i + 1].split(",")
+			if bt.size() >= 2:
+				_pending_batters.append({"x": int(bt[0]), "y": int(bt[1]),
+					"tick": int(bt[2]) if bt.size() > 2 else DEFORM_NOTIFY_TICK,
+					"every": maxi(1, int(bt[3])) if bt.size() > 3 else 50})
 		if a[i] == "--ignite" and i + 1 < a.size():
 			# Verification: set fire to whatever building covers cell x,y.
 			#   --ignite x,y[,r[,tick[,hp]]]
@@ -13582,6 +13757,15 @@ func _spawn_shot_puff(p: Vector3i, near := false) -> void:
 		_near_sprites.append(e.node)        # e.+0x35 |= shot.+0x35 & 0x40
 
 
+# OURS (Ascension's spell-shot trails): Hypnotism's starburst is centred on the end
+# of the trail that brought it. The engine stands the 100 px frame on the cell's
+# ground (0x50e9e0, bottom-centre), so the star hangs a cell above the landing;
+# `original`, and so Faithful, keeps that. Asked on every draw, so it flips live.
+func _fx_run_on_trail(e: Dictionary) -> bool:
+	return e.has("land") and settings != null \
+			and SpellShotVfx.uses_rope(String(settings.spell_shot_vfx))
+
+
 func _fx_run_apply(e: Dictionary) -> void:
 	var s: Sprite3D = e.node
 	if not is_instance_valid(s):
@@ -13607,6 +13791,12 @@ func _fx_run_apply(e: Dictionary) -> void:
 	_fx_anchor(s, sid, int(e.base))
 	if e.get("up", false):
 		_fx_upscale(s, sid, int(e.base))
+	var on_trail := _fx_run_on_trail(e)
+	if on_trail:
+		s.offset = Vector2.ZERO
+		s.material_override = _burst_sprite_material(s.texture)
+	elif e.has("land"):
+		s.material_override = null
 	# The engine drops several effects at a sub-cell offset from their cell
 	# (Volcano's lava blob picks a random point inside the crater), so the
 	# anchor is fractional.
@@ -13638,6 +13828,8 @@ func _fx_run_apply(e: Dictionary) -> void:
 	# `under`: a run whose create seats it BELOW the ground (the sink dust,
 	# ground − 0x70), in world units.
 	var at: Vector3 = g - GlobeMesh.surf_up(g) * float(e.get("under", 0.0))
+	if on_trail:
+		at = _rope_world_pos({}, e["land"])
 	e["base_pos"] = at
 	_fx_run_place(e)
 
@@ -13977,6 +14169,7 @@ func _force_birth_now() -> void:
 		str(Vector2i(int(fb["gx"]), int(fb["gy"]))) if fb != null else "-", str(ok), sim_ticks])
 var _pending_triggers: Array = [] # --fire-trigger hook: {id, tick}
 var _pending_panel_clicks: Array = []  # --panel-click hook: {cell, mod, tick}
+var _pending_batters: Array = []       # --batter hook: {x, y, tick, every}
 var _pending_ignites: Array = []       # --ignite hook: {x, y, r, tick}
 var _pending_relief_dumps: Array = []  # --relief-dump hook: {x, y, r, tick}
 var _pending_fells: Array = []         # --fell-tree hook: {x, y, tick, wait}
@@ -15410,7 +15603,7 @@ func _rebuild_spell_shot_nodes() -> void:
 func _place_spell_shot(s: Dictionary, frac: float) -> void:
 	frac = clampf(frac, 0.0, 1.0)
 	if s.has("rope_fx") and _spell_rope != null:
-		_spell_rope.place_head(s, _shot_world_pos(SpellShot.head_point(s, frac)))
+		_spell_rope.place_head(s, _rope_world_pos(s, SpellShot.head_point(s, frac)))
 	var nodes: Array = s.nodes
 	var vfx = s.get("vfx")
 	if vfx != null:
@@ -15458,6 +15651,17 @@ var _spell_rope_warm := "original"
 var _rope_stress_n := 0                 # --rope-stress N (harness bench)
 
 
+# Where the rope draws a point of the shot's path: as high as the original's spark
+# art reaches it (SpellShotVfx.path_lift). Drawing only; the shot itself is not moved.
+func _rope_world_pos(s: Dictionary, p: Vector3i) -> Vector3:
+	var px := 0.0
+	if effect_sprites != null and effect_sprites.loaded:
+		px = effect_sprites.sprite_size(EffectSprites.BOLT_SPARK_BASE).y
+	var h := SpellShot.units_to_alt(p.z) / float(PopWorld.MAX_ALT) * GlobeMesh.height_wu()
+	return _air_pos(SpellShot.units_to_cell_f(p.x), SpellShot.units_to_cell_f(p.y),
+			h + SpellShotVfx.path_lift(String(s.get("spell", "")), px, FX_WORLD_PER_PX))
+
+
 func _spell_rope_turn(s: Dictionary, res: Dictionary, spark_turns: int) -> bool:
 	var v := String(settings.spell_shot_vfx) if settings != null else "original"
 	if String(s.get("spell", "")) == "reinc_stone" and _rite_look():
@@ -15475,7 +15679,7 @@ func _spell_rope_turn(s: Dictionary, res: Dictionary, spark_turns: int) -> bool:
 	for p in res.get("trail", []):
 		if effect_sprites != null and effect_sprites.loaded:
 			_bolt_spark_n += 1
-		pts.append(_shot_world_pos(p))
+		pts.append(_rope_world_pos(s, p))
 	_spell_rope.plus = String(settings.sparkle_plus)
 	_spell_rope.feed(s, v, pts, float(spark_turns) * REINC_TURN_S, REINC_TURN_S,
 			bool(res.arrived))
@@ -15684,7 +15888,7 @@ func _ensure_bolt_mesh() -> void:
 # FUN_0044e940 on its own position (0x511c60) and builds the whole z ramp from
 # that.
 func _spawn_lightning_bolt(gx: int, gy: int, apex: Vector3i, foot_at = null,
-		ground_at = null) -> void:
+		ground_at = null, deck_wu := 0.0) -> void:
 	_ensure_bolt_mesh()
 	var foot := SpellShot.lightning_foot(SpellShot.target_point(world, gx, gy))
 	if foot_at is Vector3i:
@@ -15698,6 +15902,23 @@ func _spawn_lightning_bolt(gx: int, gy: int, apex: Vector3i, foot_at = null,
 	# _tick_bolts leaves it alone for the rest of this turn.
 	var b := {"apex": apex, "foot": foot, "ground": ground,
 		"turn": 0, "time": 0.0, "strands": [], "born": sim_ticks}
+	if deck_wu > 0.0:
+		b["top"] = int(deck_wu * 256.0)
+	_bolts.append(b)
+	_bolt_turn(b)
+
+
+# OURS: a storm's clap that strikes nothing. The same bolt out of the storm's
+# cloud, drawn from an RNG of its own so the game's stream does not move.
+func _spawn_show_bolt(fx: float, fy: float, ground_wu: float, deck_wu: float) -> void:
+	_ensure_bolt_mesh()
+	var g := int(ground_wu * 256.0)
+	var at := Vector3i(int(fx * 512.0 + 256.0) & 0xffff, int(fy * 512.0 + 256.0) & 0xffff, g)
+	var r := RandomNumberGenerator.new()
+	r.seed = at.x * 31 + at.y * 977 + sim_ticks
+	var b := {"apex": Vector3i(at.x, at.y, g + LightningBolt.LIFT_UNITS), "foot": at, "ground": g,
+		"turn": 0, "time": 0.0, "strands": [], "born": sim_ticks,
+		"top": int(deck_wu * 256.0), "rand": func() -> int: return r.randi() & 0x7fffffff}
 	_bolts.append(b)
 	_bolt_turn(b)
 
@@ -15709,8 +15930,12 @@ func _spawn_lightning_bolt(gx: int, gy: int, apex: Vector3i, foot_at = null,
 func _bolt_turn(b: Dictionary) -> void:
 	var r: Dictionary = LightningBolt.strike(b.apex, b.foot, int(b.ground), 0,
 			LightningBolt.STRANDS,
-			Callable(people, "rand") if people != null else Callable())
+			b["rand"] if b.has("rand") else
+			(Callable(people, "rand") if people != null else Callable()))
 	b["strands"] = r.strands
+	if b.has("top"):
+		# OURS: stretched up to the storm's cloud, whatever the land's height.
+		b["strands"] = LightningBolt.stretched(r.strands, int(b.ground), int(b.top))
 	b["turn"] = int(b.turn) + 1
 
 
@@ -16173,8 +16398,12 @@ func _spell_shot_impact(s: Dictionary) -> void:
 				# Effect 16's create (0x50e9e0): sound 0x2a and the sparkle
 				# anim 0x2c from base 0x4f0, alive the effect's 16 turns.
 				_event_sfx_at(PersonSpells.SND_HYPNO, float(gx), float(gy))
+				var had := _fx_runs.size()
 				_spawn_fx_run(gx, gy, PersonSpells.HYPNO_SPARKLE_BASE,
 					EffectSprites.SPARKLE_FRAMES, PersonSpells.HYPNO_LIFE)
+				if _fx_runs.size() > had and s.get("pos") is Vector3i:
+					_fx_runs.back()["land"] = s.pos      # where the shot ended: _fx_run_on_trail
+					_fx_run_apply(_fx_runs.back())
 		print("SHOT_IMPACT %s cell=(%d,%d) stop=(%s) from=(%d,%d) started=%s tick=%d"
 			% [name, gx, gy, stop, int(s.sx), int(s.sy), started, sim_ticks])
 
@@ -16232,11 +16461,15 @@ func _lightning_strike(gx: int, gy: int, owner: int, spare_own_shaman := true) -
 # Lightning to the byte. (agx, agy) the apex cell, `foot` a Vector3i or null
 # (the target point of the foot cell). Returns how many were zapped.
 func _lightning_land(gx: int, gy: int, agx: int, agy: int, apex: Vector3i, foot,
-		owner: int, spare_own_shaman := true) -> int:
+		owner: int, spare_own_shaman := true, deck_wu := 0.0) -> int:
 	# Effect 32's cloud: the decoded sprite run, or (Settings.spell_clouds, the
 	# Ascension look) a SpellCloud at the same engine point. Chosen at spawn: a
 	# cloud already in flight finishes as the thing it started as.
-	if SpellCloud.enabled:
+	# OURS: `deck_wu` > 0 = it falls out of a storm's own cloud, that high, and
+	# brings none.
+	if deck_wu > 0.0:
+		pass
+	elif SpellCloud.enabled:
 		_spawn_spell_cloud_bolt(gx, gy, apex)
 	else:
 		_spawn_fx_run(agx, agy, EffectSprites.LIGHTNING_BASE,
@@ -16287,7 +16520,7 @@ func _lightning_land(gx: int, gy: int, agx: int, agy: int, apex: Vector3i, foot,
 	# ...and the bolt, which hangs from the cloud: straight down onto the foot
 	# when tracked, slanting three cells when not. The generator's first
 	# polyline, after its first-turn block (0x511c56): eight game draws.
-	_spawn_lightning_bolt(gx, gy, apex, foot)
+	_spawn_lightning_bolt(gx, gy, apex, foot, null, deck_wu)
 	return zapped
 
 
@@ -16318,7 +16551,8 @@ func _storm_strike(x: int, y: int, owner: int, tag: String, spare_own_shaman := 
 	var apex := Vector3i(x, y, ground + SpellShot.LIGHTNING_LIFT_UNITS)
 	var foot := Vector3i(x, y, ground)
 	_event_sfx_at(SND_LIGHTNING, float(x - 256) / 512.0, float(y - 256) / 512.0)
-	var zapped := _lightning_land(gx, gy, gx, gy, apex, foot, owner, spare_own_shaman)
+	var zapped := _lightning_land(gx, gy, gx, gy, apex, foot, owner, spare_own_shaman,
+		HurricaneFx.bolt_deck() if tag == "hurricane" else 0.0)
 	print("STORM_STRIKE %s cell=(%d,%d) owner=%d zapped=%d tick=%d"
 		% [tag, gx, gy, owner, zapped, sim_ticks])
 
@@ -18360,6 +18594,8 @@ func _apply_hurricane_events(evs: Array) -> void:
 						PopWorld.wrapc(int(round(tfy))))) / float(PopWorld.MAX_ALT) \
 						* GlobeMesh.height_wu()
 					fx2.strike(tfx, tfy, maxf(gh, 0.0))
+					if HurricaneFx.bolt_deck() > 0.0 and not bool(e.get("real", false)):
+						_spawn_show_bolt(tfx, tfy, maxf(gh, 0.0), HurricaneFx.bolt_deck())
 				if bool(e.get("real", false)):
 					# One clap in four (HurricaneSpell.LIGHTNING_ONE_IN) is the
 					# real Lightning: kills, shockwave, fire, on that point.
@@ -19836,12 +20072,18 @@ func _apply_ground_look(sm: ShaderMaterial) -> void:
 		sm.set_shader_parameter("sea_light_on", sea_on)
 		sm.shader = TerrainMaterial.specialised(TerrainMaterial.defines_for(sm))
 	if sea_on:
-		sm.set_shader_parameter("sea_sun", AscShade.sun_for(str(settings.one_sun)))
+		sm.set_shader_parameter("sea_sun", _scene_sun())
 		# What a sea seen from above mirrors is the sky well over the horizon:
 		# mostly the whole sheet's mean, some of its horizon.
 		var sc: Array = AscShade.sky_colours(str(settings.sky_theme))
 		var hz: Color = (sc[1] as Color).srgb_to_linear().lerp((sc[0] as Color).srgb_to_linear(), 0.25)
 		sm.set_shader_parameter("sea_refl_rgb", Vector3(hz.r, hz.g, hz.b))
+	# OURS: the High quality look's lit ground (TERRAIN_HQ), the same way.
+	if (sm.get_shader_parameter("hq_lit") == true) != _hq() \
+			or (sm.get_shader_parameter("hq_rays") == true) != (_sun_rays != null):
+		sm.set_shader_parameter("hq_lit", _hq())
+		sm.set_shader_parameter("hq_rays", _sun_rays != null)
+		sm.shader = TerrainMaterial.specialised(TerrainMaterial.defines_for(sm))
 	# OURS: cast shadows on the unlit ground (TERRAIN_SHADOWS), the same way.
 	# They come as a pass of their own over the unlit ground; the lit ground
 	# (TERRAIN_SHADOWS) is the harness A/B.
@@ -20194,6 +20436,8 @@ func _tick_people(delta: float) -> void:
 			_debris_turn()
 		elif not _debris_fades.is_empty():
 			_debris_fade_turn()
+		if not _collapses.is_empty():
+			_collapse_turn()
 		if angel_sim != null and (angel_sim.is_busy() or not angel_sim.thrown.is_empty() \
 				or not angel_sim.carried.is_empty()):
 			angel_sim.world = world
@@ -25771,7 +26015,7 @@ var _debris_serial := 0
 
 func _shatter_building(model: String, node, override := -1, stage := 4,
 		follow := -1, crumble := false, mode := 0, skip := 0, count := -1,
-		trail := false) -> int:
+		trail := false, fallen := false) -> int:
 	if models == null or world == null:
 		return 0
 	if node == null or not is_instance_valid(node) or not (node is Node3D):
@@ -25799,8 +26043,8 @@ func _shatter_building(model: String, node, override := -1, stage := 4,
 	# for a building drawn as its Meshy model, else [].
 	var chunked := _debris_chunks(model, node, override, pieces,
 		str([model, override, stage, mode, skip, count]))
-	if not chunked.is_empty() and BuildingDebris.chunks_on:
-		_debris_dress_burst(xf.origin, model, follow >= 0)
+	if not chunked.is_empty() and BuildingDebris.chunks_on and not fallen:
+		_debris_dress_burst(xf.origin, models.world_size(model), follow >= 0)
 	var n := 0
 	var pi := -1
 	for p in pieces:
@@ -25819,6 +26063,9 @@ func _shatter_building(model: String, node, override := -1, stage := 4,
 		if cm[0] != null:
 			piece.src.append_array([chunked[0], chunked[1], cm[1]])
 		piece.set_meta("turns", 0)
+		if fallen:
+			piece.set_meta(&"unseen", true)
+			piece.apply_style()
 		piece.set_meta("born", people.turn_count if people != null else -1)
 		add_child(piece)
 		_debris.append(piece)
@@ -25879,7 +26126,11 @@ func _building_hit(e: Dictionary) -> void:
 		if int(e.get("sound", -1)) >= 0:
 			_event_sfx_at(int(e["sound"]), gx, gy)
 		if bool(e.get("burst", false)) and node != null and is_instance_valid(node):
-			_shatter_building_stage(model, node, int(e.get("burst_stage", 4)))
+			var fell := _collapse_begin(model, node, "attack", BuildingCollapse.GONE \
+				if bool(e["destroyed"]) else int(e["stage"]))
+			_shatter_building_stage(model, node, int(e.get("burst_stage", 4)), fell)
+			if fell and bool(e["destroyed"]):
+				(node as Node3D).visible = false
 	else:
 		_event_sfx_at(Tornado.SND_BLDG_EXPLODE, gx, gy)
 		var tw: Dictionary = e.get("tornado", {})
@@ -25930,8 +26181,8 @@ func _show_damage_stage(node: Node3D, model: String, stage: int) -> void:
 # (ModelLoader.stage_burst_pieces), arg 6 = 1 — the gentle CRUMBLE launch
 # (0x407dce: speed 0x20, a low lift, no bounce) — flown by the engine-unit
 # debris exactly as every other burst's.
-func _shatter_building_stage(model: String, node, old_stage: int) -> int:
-	var n := _shatter_building(model, node, old_stage, 4, -1, true)
+func _shatter_building_stage(model: String, node, old_stage: int, fallen := false) -> int:
+	var n := _shatter_building(model, node, old_stage, 4, -1, true, 0, 0, -1, false, fallen)
 	print("BUILDING_BURST stage=%d pieces=%d" % [old_stage, n])
 	return n
 
@@ -25951,7 +26202,7 @@ func _debris_step(piece) -> void:
 	var t := int(piece.get_meta("turns", 0)) + 1
 	piece.set_meta("turns", t)
 	if not ev.is_empty():
-		_debris_landed(int(ev["x"]), int(ev["y"]), int(ev["fx"]))
+		_debris_landed(int(ev["x"]), int(ev["y"]), int(ev["fx"]), piece.has_meta(&"unseen"))
 		if piece.chunk_drawn() and _debris_dress != null:
 			_debris_dress.landing(_engine_world_pos(int(ev["x"]), int(ev["y"]),
 				int(ev.get("z", piece.rec["z"]))), int(ev["fx"]) == DebrisFlight.FX_SPLASH)
@@ -25967,19 +26218,21 @@ func _debris_step(piece) -> void:
 # Where a piece comes down: `FUN_00502660` puts a dust puff (effect 7/3, sound
 # 19) on land and a SPLASH (effect 7/0x41) in water, deciding on the cell's own
 # terrain class rather than on altitude, at the piece's exact point.
-func _debris_landed(x: int, y: int, kind: int) -> void:
+func _debris_landed(x: int, y: int, kind: int, unseen := false) -> void:
 	_ensure_effect_bank()
 	var cx := (x >> 9) & 127
 	var cy := (y >> 9) & 127
 	var off := Vector2(float((x & 511) - 256) / 512.0, float((y & 511) - 256) / 512.0)
 	if kind == DebrisFlight.FX_SPLASH:
-		_spawn_fx_run(cx, cy, EffectSprites.SPLASH_BASE, EffectSprites.SPLASH_FRAMES,
-			EffectSprites.SPLASH_TURNS, EffectSprites.SPLASH_TINT, off)
+		if not unseen:              # a fall is drawn instead: the sound alone
+			_spawn_fx_run(cx, cy, EffectSprites.SPLASH_BASE, EffectSprites.SPLASH_FRAMES,
+				EffectSprites.SPLASH_TURNS, EffectSprites.SPLASH_TINT, off)
 		_event_sfx_at(EffectSprites.SPLASH_SOUND, float(cx), float(cy))
 	else:
-		_spawn_fx_run(cx, cy, EffectSprites.QUAKE_DUST_BASE,
-			EffectSprites.QUAKE_DUST_FRAMES, EffectSprites.QUAKE_DUST_TURNS,
-			EffectSprites.QUAKE_DUST_TINT, off)
+		if not unseen:
+			_spawn_fx_run(cx, cy, EffectSprites.QUAKE_DUST_BASE,
+				EffectSprites.QUAKE_DUST_FRAMES, EffectSprites.QUAKE_DUST_TURNS,
+				EffectSprites.QUAKE_DUST_TINT, off)
 		_event_sfx_at(DebrisFlight.SND_SHRAPNEL, float(cx), float(cy))
 
 
@@ -26053,12 +26306,134 @@ func _set_debris_chunks(on: bool) -> void:
 		_debris_fades.clear()
 
 
+# --- A BUILDING FALLING DOWN (OURS; Settings.building_collapse) ------------------
+# Render only: render/BuildingCollapse.gd replays a fall in place of the pieces
+# above, which are still thrown, flown and landed by the sim's rules, unseen.
+var _collapses: Array = []        # live BuildingCollapse nodes
+
+
+# Start the fall for a building about to go from what `node` is drawn at to damage
+# stage `now` (GONE: nothing). False, and nothing drawn, when none was made for it.
+func _collapse_begin(model: String, node, cause: String, now: int) -> bool:
+	if settings == null or String(settings.building_collapse) != "on" or models == null \
+			or world == null or not BuildingDebris.chunks_on or not GlobeMesh.flat \
+			or node == null or not is_instance_valid(node) or not (node is Node3D) \
+			or (node as Node).has_meta(&"fallen"):
+		return false
+	if (node as Node).has_meta(&"site_model") and not (node as Node).has_meta(&"seat_model") \
+			and int((node as Node).get_meta(&"site_stage", -1)) >= 0:
+		return false                # a building site: its own chunks
+	var old := int((node as Node).get_meta(&"damage_stage", 4))
+	var ch := _meshy_choice(model, models.world_size(model))
+	if ch == "" or ascension_models_ready() == null:
+		return false
+	var key := AscensionModels.meshy_stage_file(model, ch)
+	var falls := BuildingCollapse.falls(old, now, cause, BuildingCollapse.steps_of(key))
+	if falls.is_empty():
+		return false
+	for f in falls:
+		if BuildingCollapse.clip_mesh(key, f[0], f[1], f[2]) == null:
+			return false
+	var id := (node as Node).get_instance_id()
+	var began := false
+	for f in falls:
+		for c in _collapses:
+			if is_instance_valid(c) and c.of == id:
+				c.give_way()
+		began = _collapse_play(model, node, ch, key, f, not began) or began
+	if began and now == BuildingCollapse.GONE:
+		(node as Node).set_meta(&"fallen", true)    # its removal is not a second fall
+	return began
+
+
+# One fall of _collapse_begin's list; the first of them raises the dust.
+func _collapse_play(model: String, node, ch: String, key: String, f: Array, dusty: bool) -> bool:
+	var clip: String = f[0]
+	var now: int = f[2]
+	var mesh := BuildingCollapse.clip_mesh(key, clip, f[1], now)
+	var mats: Dictionary = ascension_models.collapse_materials(model, ch, key + "_" + clip,
+		BuildingCollapse.table_of(mesh, clip), BuildingCollapse.ground_texture())
+	if mats.is_empty():
+		return false
+	var c := BuildingCollapse.new()
+	if not c.begin(mesh, mats, clip, (node as Node3D).global_transform, world):
+		c.free()
+		return false
+	c.of = (node as Node).get_instance_id()
+	add_child(c)
+	_collapses.append(c)
+	c.show_at(_engine_world_pos, 0.0)
+	c.set_meta(&"span", models.world_size(model) * (1.0 if now == BuildingCollapse.GONE else 0.5))
+	if c.dust_turn == 0:
+		_debris_dress_burst(c.position, c.get_meta(&"span"), false)
+	print("BUILDING_COLLAPSE_LOOK model=%s clip=%s tick=%d" % [model, clip, sim_ticks])
+	return true
+
+
+# Is a Volcano at work within reach of this cell?
+func _volcano_near(gx: int, gy: int) -> bool:
+	if spells == null:
+		return false
+	for e in spells.active:
+		if String(e.get("spell", "")) == "volcano" \
+				and absi(PopWorld.wrap_delta(int(e["cx"]), gx)) <= VOLCANO_FALL_CELLS \
+				and absi(PopWorld.wrap_delta(int(e["cy"]), gy)) <= VOLCANO_FALL_CELLS:
+			return true
+	return false
+
+
+const VOLCANO_FALL_CELLS := 8
+
+
+func _collapse_turn() -> void:
+	var keep: Array = []
+	for c in _collapses:
+		if not is_instance_valid(c):
+			continue
+		if c.turn(world):
+			keep.append(c)
+			if c.age == c.dust_turn:
+				_debris_dress_burst(c.position, c.get_meta(&"span"), false)
+		else:
+			c.queue_free()
+	_collapses = keep
+
+
+func _collapse_draw() -> void:
+	if String(settings.building_collapse) != "on" or not BuildingDebris.chunks_on:
+		_collapses_drop()
+		return
+	var frac := 0.0 if _stepper_paused() else turn_clock.frac()
+	if _collapses.is_empty():
+		return
+	GlobeMesh.sweep_begin()
+	for c in _collapses:
+		if is_instance_valid(c):
+			c.show_at(_engine_world_pos, frac)
+			var burn: Array = _bfire_vfx.burn_of(c.of) if _bfire_vfx != null else []
+			if not burn.is_empty():
+				c.set_burn(burn[0], burn[1], burn[2])
+			c.visible = GlobeMesh.sweep_vis(float(c.cell().x) + 0.5, float(c.cell().y) + 0.5)
+
+
+# The look was flipped off in the middle of a fall: the sim's own pieces show again.
+func _collapses_drop() -> void:
+	for c in _collapses:
+		if is_instance_valid(c):
+			c.queue_free()
+	_collapses.clear()
+	for piece in _debris:
+		if is_instance_valid(piece) and piece.has_meta(&"unseen"):
+			piece.remove_meta(&"unseen")
+			piece.poly_node().visible = true
+			piece.apply_style()
+
+
 # The dust burst and splinters of a shattering Meshy building.
-func _debris_dress_burst(at: Vector3, model: String, tornado: bool) -> void:
+func _debris_dress_burst(at: Vector3, span: float, tornado: bool) -> void:
 	if _debris_dress == null:
 		_debris_dress = DebrisDress.new()
 		add_child(_debris_dress)
-	var span: float = models.world_size(model) if models != null else 2.0
 	_debris_dress.burst(at, span, tornado)
 
 
@@ -26122,11 +26497,41 @@ func _light_building(id: int, node) -> int:
 			# goes (sim/DynamicLights.gd, and _tick_dyn_light's sweep).
 			_attach_light(f, world, 3, 4)
 			_flame_shade_source(f, world)
+			# What a saved game needs to put this fire back (SaveGame._finish_flames).
+			f.set_meta(&"burn", id)
+			f.set_meta(&"burn_seat", _burn_seat(node as Node3D))
 			lit.append(f)
 			n += 1
 	if not lit.is_empty():               # OURS: the Ascension look (any look: it can flip live)
 		_burn_vfx_node().track(node as Node3D, lit)
 	return n
+
+
+# Where a burning building stands, so its fire can be put back after it has fallen.
+static func _burn_seat(node: Node3D) -> Dictionary:
+	var seat := {"transform": node.transform}
+	for k in ["stand_cell", "seat_off", "stand_lift"]:
+		if node.has_meta(k):
+			seat[k] = node.get_meta(k)
+	return seat
+
+
+# A loaded burn's Ascension look (SaveGame._finish_flames): on its building, or over
+# the rubble (`building` null) where the seat says it stood.
+func _relight_burn(building, flames: Array) -> void:
+	var f0 = flames[0]
+	var at: Node3D = building
+	if building == null:
+		var seat: Dictionary = f0.get_meta(&"burn_seat", {})
+		at = Node3D.new()
+		at.transform = seat.get("transform", (f0 as Node3D).transform)
+		for k in ["stand_cell", "seat_off", "stand_lift"]:
+			if seat.has(k):
+				at.set_meta(k, seat[k])
+		(f0 as Node).get_parent().add_child(at)
+	_burn_vfx_node().track(at, flames, float(f0.age_turns()) * REINC_TURN_S)
+	if building == null:
+		at.free()
 
 
 # THE FLAME IS A SHADE SOURCE (building-destruction-visuals.md §3.6). A flame
@@ -26144,9 +26549,17 @@ func _flame_shade_source(f: Node, at: Vector3) -> void:
 	var fpx := int(floor(g.x * 512.0)) & 0xffff
 	var fpy := int(floor(g.y * 512.0)) & 0xffff
 	scenery_light.add(SceneryLight.FIRE_SUBTYPE, "", fpx, fpy)
+	f.set_meta(&"shade_at", Vector2i(fpx, fpy))
+	_flame_shade_ends(f)
+
+
+# The flame's shade source goes when the flame does (a loaded flame's too: the
+# source itself is state and came back with the save).
+func _flame_shade_ends(f: Node) -> void:
+	var at: Vector2i = f.get_meta(&"shade_at")
 	f.tree_exiting.connect(func():
 		if scenery_light != null:
-			scenery_light.remove(SceneryLight.FIRE_SUBTYPE, "", fpx, fpy))
+			scenery_light.remove(SceneryLight.FIRE_SUBTYPE, "", at.x, at.y))
 
 
 # THE SMOKE COLUMN (effect 7/0x4c, class 17; render/SmokeColumnView.gd,
@@ -27143,6 +27556,7 @@ func _building_event(e: Dictionary) -> void:
 			# 0x408c8c: out of the fire into STATE 1 — the construction drawer
 			# at the stage the burn's one hit left (Buildings._tick_burn).
 			if node != null and is_instance_valid(node):
+				_collapse_begin(String(e.get("model", "")), node, "fire", int(e.get("stage", 4)))
 				_show_damage_stage(node, String(e.get("model", "")),
 					int(e.get("stage", 4)))
 			print("BUILDING_BURN_OUT: id=%d at (%d,%d) hp=%d stage=%d tick=%d"
@@ -27210,6 +27624,8 @@ func _building_event(e: Dictionary) -> void:
 			var drowned := int(e.get("variant", 0)) == Buildings.VARIANT_DROWNED
 			if hp_death:
 				pieces = -1
+				if bool(e.get("burned", false)):
+					_collapse_begin(String(e.get("model", "")), node, "fire", BuildingCollapse.GONE)
 			elif drowned:
 				# §2: no burst and no splash — the building's own model lists
 				# over and goes under for 80 turns. It keeps its node, so the
@@ -27218,7 +27634,10 @@ func _building_event(e: Dictionary) -> void:
 					node = null
 					pieces = -1
 			else:
-				pieces = _shatter_building(String(e.get("model", "")), node)
+				var fell := _collapse_begin(String(e.get("model", "")), node,
+					"volcano" if _volcano_near(int(e.gx), int(e.gy)) else "land", BuildingCollapse.GONE)
+				pieces = _shatter_building(String(e.get("model", "")), node, -1, 4, -1, false,
+					0, 0, -1, false, fell)
 			if pieces == 0:
 				# No mesh to throw (a placeholder hut): the rift-dust puff
 				# still stands in, and says so.
@@ -27436,6 +27855,8 @@ func _tick_meteor_vfx(delta: float) -> void:
 		var n = _meteor_vfx[id]
 		if n == null or not is_instance_valid(n) or not bool((n as Node).call("advance", delta)):
 			_meteor_vfx.erase(id)
+		else:
+			n.call("lava_look", _hq(), _hq() and _sun_rays != null)
 
 
 # A Firestorm meteor's flame (effect 28's create, 0x5118dd): the burning
@@ -27977,6 +28398,19 @@ func _sunk_sprite_material(tex: Texture2D, sink_wu: float,
 	return m
 
 
+# OURS: a landing burst centred on its point, its lower half laid over the ground
+# in front of it (sunk_sprite.gdshader `clear_ground`).
+func _burst_sprite_material(tex: Texture2D) -> ShaderMaterial:
+	var key := "burst_%d" % (tex.get_instance_id() if tex != null else 0)
+	if not _sunk_sprite_mats.has(key):
+		var m := ShaderMaterial.new()
+		m.shader = SUNK_SPRITE_SHADER
+		m.set_shader_parameter("tex", tex)
+		m.set_shader_parameter("clear_ground", 1.0)
+		_sunk_sprite_mats[key] = m
+	return _sunk_sprite_mats[key]
+
+
 var _scenery_shadow_tex: ImageTexture = null
 var _plant_nodes := {}          # Vector2i cell -> plant holder (render/ScenerySprites.gd)
 
@@ -28073,6 +28507,8 @@ func _tick_fireball_nodes() -> void:
 
 # A fireball's trail puff or its landing puff/cloud (effect 7/3 or 7/66).
 func _fireball_puff(it: Dictionary) -> void:
+	if _volc_vfx != null and _volc_vfx.owns_bombs():
+		return                       # OURS: the simulated trail and landing stand in
 	var x := int(it.x)
 	var y := int(it.y)
 	var at := Vector3i(x - 256, y - 256, int(it.z))
@@ -28118,6 +28554,9 @@ func _fireball_burst(it: Dictionary) -> void:
 		Vector3i(x - 256, y - 256, int(it.z)))
 	if _fx_runs.size() > n:
 		var s: Sprite3D = _fx_runs[-1]["node"]
+		if _volc_vfx != null and _volc_vfx.owns_bombs():
+			s.modulate.a = 0.0       # OURS: only its light is kept
+			_volc_vfx.bomb_landed(s.position, big, float((x * 7 + y * 3) % 97) * 0.31)
 		_attach_light(s, s.position, EffectSprites.FIREBALL_LIGHT,
 			EffectSprites.FIREBALL_LIGHT)
 
@@ -28133,6 +28572,8 @@ var _meteor_debug: bool = LaunchArgs.user_args().has("--meteor-debug")
 # first use and driven every DRAWN frame; they read the sim, never write it.
 const FirestormVfx = preload("res://render/vfx/FirestormVfx.gd")
 const VolcanoVfx = preload("res://render/vfx/VolcanoVfx.gd")
+const FireKit = preload("res://render/vfx/FireKit.gd")
+const LavaFlowField = preload("res://render/vfx/LavaFlowField.gd")
 var _storm_vfx: Node3D = null
 var _volc_vfx: Node3D = null
 var _fire_warm := ""
@@ -28538,6 +28979,9 @@ func _spell_fx(items: Array) -> void:
 			"splat":
 				# Volcano's lava blob: effect 64, 160x120 art, 8 frames, 8
 				# turns, dropped at a sub-cell offset inside the crater.
+				if _volc_vfx != null and _volc_vfx.take_splat(world,
+						float(it.x) + float(it.get("ox", 0.0)), float(it.y) + float(it.get("oy", 0.0))):
+					continue                # the Ascension look throws its own
 				_spawn_fx_run(int(it.x), int(it.y),
 					EffectSprites.VOLCANO_SPLAT_BASE,
 					EffectSprites.VOLCANO_SPLAT_FRAMES,
@@ -28549,6 +28993,8 @@ func _spell_fx(items: Array) -> void:
 				# tinted 0xfe on a burning cell — tornado.md 4.2), both at the
 				# cell centre. Neither was drawn before 2026-10-24.
 				if int(it.get("sub", 0)) == Spells.FIRE_FX_SPLAT:
+					if _volc_vfx != null and _volc_vfx.take_splat(world, float(it.x), float(it.y)):
+						continue
 					_spawn_fx_run(int(it.x), int(it.y),
 						EffectSprites.VOLCANO_SPLAT_BASE,
 						EffectSprites.VOLCANO_SPLAT_FRAMES,
@@ -30244,7 +30690,6 @@ func _setup_hud() -> void:
 	debug_menu.level_chosen.connect(_play_level)
 	debug_menu.win_level_asked.connect(debug_win_level)
 	debug_menu.look_chosen.connect(_set_look.bind(false))   # OURS: the Look row
-	debug_menu.look_key_chosen.connect(_set_look_key)
 	debug_menu.select_level(level_res)
 	# Harness: `--pick-level 2005` goes through the picker's own reload, once.
 	for i in range(pa.size() - 1):
@@ -30849,7 +31294,7 @@ var _model_shade_sky := ""
 
 
 func _model_shade_defs() -> Array:
-	return AscShade.defines_for(str(settings.model_shade), str(settings.unit_rim))
+	return AscShade.defines_for(str(settings.model_shade), str(settings.unit_rim), _hq(), _sun_rays != null)
 
 
 # Every model and unit material onto the keys' defines. Returns how many changed.
@@ -30859,6 +31304,7 @@ func _apply_model_shade() -> int:
 		var sky_key := "%s|%s" % [settings.sky_theme, settings.sky_brightness]
 		if sky_key != _model_shade_sky:
 			_model_shade_sky = sky_key
+			_apply_sun_colour()
 			var pushed: Array = AscShade.push_sky(str(settings.sky_theme),
 				float(settings.sky_brightness))
 			print("MODEL_SHADE sky theme=%s horizon=%s cast=%s" % [settings.sky_theme,
@@ -30867,7 +31313,7 @@ func _apply_model_shade() -> int:
 	var windy: bool = str(settings.wind) == "on" and bool(settings.sky_wind)
 	if ground_scatter != null:
 		ground_scatter.set_wind(0.16 if windy else 0.0)
-	var sun: Vector3 = AscShade.sun_for(str(settings.one_sun))
+	var sun: Vector3 = _scene_sun()
 	if models != null and models.loaded:
 		for m in models.materials():
 			AscShade.set_sun(m, sun)
@@ -30952,6 +31398,7 @@ func _apply_ground_scatter() -> void:
 	add_child(gs)
 	ground_scatter = gs
 	_sync_chunk_instances()
+	gs.set_high(_hq(), _sun_rays != null)
 	gs.mark_all()
 	gs.copy_frame(terrain_mat as ShaderMaterial)
 	_sync_scatter_fields()
@@ -30976,7 +31423,7 @@ func _apply_water_style() -> void:
 				sun_light.global_transform.basis.z if sun_light != null else Vector3.UP)
 const LOOK_ENV_KEYS := ["sky", "sky_art", "sky_brightness", "sky_lens", "sky_seam", "sky_style",
 	"cloud_style", "sky_depth",
-	"ssao", "glow"]
+	"ssao", "glow", "quality"]
 const LOOK_UI_KEYS := ["popup_scale", "panel_count_scale", "panel_glyphs", "panel_icon_scale"]
 
 
@@ -31075,6 +31522,8 @@ func _apply_look_live(changed: Array) -> void:
 		_apply_draw_cap()
 	if "shadows" in changed:
 		_apply_shadows()
+	if "quality" in changed or "sun_shadows" in changed:
+		_apply_quality()
 	if "smooth_text" in changed:
 		SmoothText.set_smooth(str(settings.smooth_text) == "on")
 	if "popup_dissolve" in changed:
@@ -42506,6 +42955,20 @@ func _tick_relief_dumps() -> void:
 				" ".join(row), " ".join(bias)])
 
 
+func _tick_pending_batters() -> void:
+	for g in _pending_batters.duplicate():
+		if sim_ticks < int(g["tick"]):
+			continue
+		g["tick"] = sim_ticks + int(g["every"])
+		var bid: int = buildings.building_on_cell(PopWorld.wrapc(int(g["x"])),
+			PopWorld.wrapc(int(g["y"]))) if buildings != null else -1
+		if bid < 0:
+			_pending_batters.erase(g)
+			continue
+		var b: Dictionary = buildings.get_building(bid)
+		b["dmg"] = buildings.types.damage_threshold(int(b["subtype"])) + 1
+
+
 func _tick_pending_ignites() -> void:
 	for g in _pending_ignites.duplicate():
 		if sim_ticks < int(g["tick"]):
@@ -43853,6 +44316,7 @@ func _rite_fx_for(r: Dictionary, make := true):
 		return null
 	var n: Node3D = RiteVfx.new()
 	add_child(n)
+	n.set("marker", String(settings.rite_marker))
 	n.call("setup", world, {"cx": int(r.cx), "cy": int(r.cy)}, RiteVfx.ASCENSION)
 	if terrain_mat is ShaderMaterial:
 		n.call("on_frame", terrain_mat as ShaderMaterial)
@@ -48386,6 +48850,7 @@ func _earth_vfx_turn() -> void:
 		if terrain_mat is ShaderMaterial:
 			_earth_vfx.on_frame(terrain_mat as ShaderMaterial)
 	_earth_vfx.world = world
+	_earth_vfx.rays = _sun_rays != null
 	_earth_vfx.turn(spells, person_spells)
 
 
@@ -49620,6 +50085,8 @@ func _stress_models(spec: String) -> void:
 	if fam == "huts":
 		for i in range(AscensionModels.DWELLING_FIRST, AscensionModels.DWELLING_LAST + 1):
 			names.append("obj%03d" % i)
+	elif fam == "smokehuts":
+		names = ["obj145", "obj146", "obj147"]     # small, medium, large, all lived in
 	elif fam == "trees":
 		for m in AscensionModels.TREE_MODELS:
 			if models.has_model(m):
@@ -49705,7 +50172,7 @@ func _stress_models(spec: String) -> void:
 			k += 1
 			var node: Node3D
 			var size: float = models.world_size(name)
-			if fam == "huts" or fam == "buildings":
+			if fam in ["huts", "buildings", "smokehuts"]:
 				node = _make_building_mesh(name)
 			else:
 				var mi: MeshInstance3D
@@ -49726,6 +50193,13 @@ func _stress_models(spec: String) -> void:
 			_place_building_node(node, gx, gy, 0)
 			buildings_root.add_child(node)
 			placed += 1
+			if fam == "smokehuts":
+				# every third one part filled, the rest a full house
+				_ensure_effect_bank()
+				var sub := names.find(name) + 1
+				var plume = BuildingSmoke.new()
+				if plume.setup(node, name, sub, 0, effect_sprites):
+					plume.set_occupants(1 if placed % 3 == 0 else BuildingSmoke.capacity_of(sub))
 	print("STRESS_MODELS family=%s placed=%d of %d spacing=%d focus=(%.0f,%.0f)" % [fam, placed, n, sp, focus_cell.x, focus_cell.y])
 
 

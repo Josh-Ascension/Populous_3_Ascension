@@ -191,6 +191,31 @@ float depth_bias(float a, float b) {
 // this is the same two steps an 8-bit renderer would take with that picture:
 // quantise to the palette, then fade. CHOSEN for the D3D art, decoded for sky0.
 vec3 storm_remap(vec3 c) {
+#ifdef SKY_DEPTH
+	// The Ascension sky is smooth, and snapping it to 256 colours broke it into flat
+	// patches. Same fade row, but the change is a blend over the entries near this
+	// colour, so the sky darkens and flickers as the original's does and stays smooth.
+	vec3 from = vec3(0.0);
+	vec3 to = vec3(0.0);
+	float sum = 0.0;
+	for (int i = 0; i < 256; i += 2) {      // half the entries: two reads each, the same cost
+		vec3 e0 = texelFetch(sky_fade, ivec2(i, 32), 0).rgb;
+		vec3 d0 = e0 - c;
+		float w = 1.0 / (0.004 + dot(d0, d0));
+		w *= w;
+		from += e0 * w;
+		to += texelFetch(sky_fade, ivec2(i, int(storm_row)), 0).rgb * w;
+		sum += w;
+	}
+	vec3 r = c * (to + 0.02 * sum) / (from + 0.02 * sum);
+	// The flash's row brightens every colour to white. Lit clouds, not a blank sheet:
+	// the flash goes mostly to what is already pale, and the blue between only part way.
+	if (storm_row > 32.0) {
+		float pale = dot(c, vec3(0.30, 0.59, 0.11));
+		r = mix(c * vec3(0.92, 0.97, 1.08), min(r, vec3(1.0)), 0.10 + 0.45 * pale * pale);
+	}
+	return r;
+#else
 	float best = 1e9;
 	int bi = 0;
 	for (int i = 0; i < 256; i++) {
@@ -202,6 +227,7 @@ vec3 storm_remap(vec3 c) {
 		}
 	}
 	return texelFetch(sky_fade, ivec2(bi, int(storm_row)), 0).rgb;
+#endif
 }
 
 // ---------------------------------------------------------------------------

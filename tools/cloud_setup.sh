@@ -6,7 +6,7 @@
 #   * oldgamefiles -> gamefiles (the private repo carries the extracted game in
 #     gamefiles/extracted; every tool reads oldgamefiles/extracted)
 #   * python: unicorn, capstone, pefile, pillow, numpy
-#   * Godot 4.6.3 headless at ~/godot (exported as GODOT for tools/*.sh)
+#   * Godot 4.8 headless at ~/godot (exported as GODOT for tools/*.sh)
 # It does NOT give rendering: tools/screenshot.sh needs a real GPU window, so
 # visual checks and benchmarks run on the owner's Mac.
 #
@@ -25,7 +25,7 @@ cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 python3 -m pip install -q --disable-pip-version-check unicorn capstone pefile pillow numpy 2>&1 | tail -1 || \
 	python3 -m pip install -q --break-system-packages unicorn capstone pefile pillow numpy
 
-GODOT_VER=4.6.3
+GODOT_VER=4.8
 GDIR="$HOME/godot"
 GBIN="$GDIR/Godot_v${GODOT_VER}-stable_linux.x86_64"
 if [ ! -x "$GBIN" ]; then

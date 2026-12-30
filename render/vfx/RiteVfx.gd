@@ -24,6 +24,9 @@ extends "res://render/vfx/EarthFx.gd"
 #     soil crumbling off it while it rises (the decoded 16 turns), and a low
 #     roll of warm dust; a light camera impulse (Settings.camera_impulse), the
 #     arrivals that sound (rokrise, odd ones) a little harder.
+#   * EACH STONE'S MARKER (Settings.rite_marker): "sparks" the original's own
+#     burst redrawn, pale motes flying straight out of the ground; "glow" the
+#     earlier half-second pool of light.
 #   * AFTER: the levelled disc keeps a faint light until the order ends.
 #
 # Cost: nothing per frame but eight uniform writes. Per think: 32 ground heights
@@ -46,6 +49,7 @@ const KICK_SOFT := 0.07
 const KICK_CAP := 0.30
 const C_CORE := Color(1.0, 0.98, 0.90)
 const C_GOLD := Color(1.0, 0.80, 0.42)
+const C_PALE := Color(0.86, 0.94, 1.0)       # the original burst's silver
 const DUST_LIT := Color(0.84, 0.74, 0.58)
 const DUST_SHADE := Color(0.60, 0.52, 0.42)
 
@@ -69,6 +73,10 @@ var _motes_pm: ParticleProcessMaterial = null
 var _stones: Array = []          # shader uniform: Vector4 x 8
 var _bursts: Array = []          # {t0, nodes}: per-stone emitters, freed when spent
 var _stone_pm := {}              # the three process materials, shared by all stones
+
+
+const MARKERS := ["glow", "sparks"]   # the shader's `marker` is the index
+var marker := "sparks"            # Settings.rite_marker
 
 
 static func uses(v: String) -> bool:
@@ -198,8 +206,15 @@ func stone_landed(slot: int, gx: int, gy: int, sounds: bool) -> float:
 	var crumble := _particles(30, 0.8, false, _pm("crumble"), 0.045, true, false)
 	nodes.append(emitter(crumble, fx, fy, 0.25))
 	# A low roll of warm dust round its foot.
-	var dust := _particles(30, 2.3, false, _pm("dust"), 1.3, false, false)
+	# (Half as many with the sparks: thirty bury them.)
+	var dust := _particles(30 if marker == "glow" else 15, 2.3, false, _pm("dust"), 1.3, false, false)
 	nodes.append(emitter(dust, fx, fy, 0.18))
+	if marker == "sparks":
+		# The original throws 32 pale pieces (effect 7/3) straight out, at 60
+		# units a turn in every direction, gone in four or five turns.
+		var burst := _particles(ReincSite.SPARKLE_COUNT, 0.55, true, _pm("burst"), 0.085, false, true)
+		burst.explosiveness = 0.92
+		nodes.append(emitter(burst, fx, fy, 0.18))
 	_bursts.append({"t0": now, "nodes": nodes, "stopped": false})
 	reseat()
 	var k := KICK_LOUD if sounds else KICK_SOFT
@@ -228,6 +243,11 @@ func _pm(kind: String) -> ParticleProcessMaterial:
 			m.angular_velocity_max = 360.0
 			m.color_ramp = _ramp([SOIL.lightened(0.18), SOIL, SOIL.darkened(0.3),
 					Color(SOIL.darkened(0.3), 0.0)], [0.0, 0.45, 0.9, 1.0])
+		"burst":
+			m = pmat(ParticleProcessMaterial.EMISSION_SHAPE_SPHERE, Vector3(0.18, 0, 0),
+					Vector3(0, 1, 0), 100.0, 0.7, 1.9, Vector3.ZERO, 0.45, 1.25)
+			m.color_ramp = _ramp([Color(C_PALE, 0.45), Color(C_PALE, 0.8), Color(C_PALE, 0.0)],
+					[0.0, 0.45, 1.0])
 		"crumble":
 			m = pmat(ParticleProcessMaterial.EMISSION_SHAPE_SPHERE, Vector3(0.30, 0, 0),
 					Vector3(0, 1, 0), 75.0, 0.4, 1.7, Vector3(0, -8.0, 0), 0.5, 1.3)
@@ -307,6 +327,7 @@ func _apply() -> void:
 	_gmat.set_shader_parameter("ring", _ring_lvl)
 	_gmat.set_shader_parameter("wash", _wash)
 	_gmat.set_shader_parameter("now", now)
+	_gmat.set_shader_parameter("marker", float(maxi(MARKERS.find(marker), 0)))
 	_glint_mat.set_shader_parameter("turn_f", tf)
 	_glint_mat.set_shader_parameter("frac", _turn_acc)
 	_glint_mat.set_shader_parameter("level", _ring_lvl)

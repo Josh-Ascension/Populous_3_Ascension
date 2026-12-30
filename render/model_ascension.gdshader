@@ -31,7 +31,11 @@ shader_type spatial;
 // open shells, so nothing is culled and a back face - the inside of a wall
 // seen through a break - is drawn DARK (DAMAGED_INSIDE of its albedo), never
 // see-through.
-#if defined(ASC_TWO_SIDED) || defined(ASC_DAMAGED)
+#if defined(HQ_LIT) && (defined(ASC_TWO_SIDED) || defined(ASC_DAMAGED))
+render_mode cull_disabled, depth_draw_opaque, world_vertex_coords;
+#elif defined(HQ_LIT)
+render_mode cull_back, depth_draw_opaque, world_vertex_coords;
+#elif defined(ASC_TWO_SIDED) || defined(ASC_DAMAGED)
 render_mode unshaded, cull_disabled, depth_draw_opaque, world_vertex_coords;
 #else
 render_mode unshaded, cull_back, depth_draw_opaque, world_vertex_coords;
@@ -81,6 +85,27 @@ varying float v_spin;
 
 vec3 spin_rot(vec3 v, vec3 k, float a) {
 	return v * cos(a) + cross(k, v) * sin(a) + k * dot(k, v) * (1.0 - cos(a));
+}
+#endif
+
+// ASC_COLLAPSE (injected for a falling building, render/BuildingCollapse.gd): the
+// mesh is every piece of the building where it stood, UV2.x says which piece a
+// vertex belongs to, and the table says how each piece has moved and turned at
+// each frame. Done before the curvature, so a fall bends with the ground.
+#ifdef ASC_COLLAPSE
+uniform sampler2D collapse_tab : filter_nearest, repeat_disable;
+uniform sampler2D collapse_ground : filter_nearest, repeat_disable;
+// frame, row of collapse_ground, how far into the game turn, how far sunk away
+instance uniform vec4 collapse = vec4(0.0);
+// OURS: a piece off a burning building: how black it is, how hot, the building's height
+instance uniform vec3 collapse_burn = vec3(0.0, 0.0, 1.0);
+varying vec4 v_turn;
+varying vec3 v_stood;
+#include "res://render/vfx/burn_char.gdshaderinc"
+
+vec3 collapse_rot(vec4 q, vec3 v) {
+	vec3 t = 2.0 * cross(q.xyz, v);
+	return v + q.w * t + cross(q.xyz, t);
 }
 #endif
 
@@ -135,6 +160,15 @@ varying float v_fade;
 #include "res://render/asc_shade.gdshaderinc"
 varying vec3 v_asc_wp;
 #endif
+#ifdef HQ_LIT
+#include "res://render/hq_light.gdshaderinc"
+// The painted textures were drawn for the engine's darker model light.
+const float HQ_TREE_GAIN = 1.75;
+const float HQ_MODEL_GAIN = 0.85;
+#ifdef HQ_RAYS
+#include "res://render/sun_rays.gdshaderinc"
+#endif
+#endif
 #ifdef VFX_LIGHTS
 #include "res://render/vfx_lights.gdshaderinc"
 varying vec3 v_vfx;   // OURS: the spell light field at this vertex
@@ -149,6 +183,33 @@ float curve_drop(vec3 w) {
 }
 
 void vertex() {
+#ifdef ASC_COLLAPSE
+	{
+		int pc = int(UV2.x * float(textureSize(collapse_tab, 0).x));
+		int f0 = int(collapse.x);
+		int f1 = min(f0 + 1, (textureSize(collapse_tab, 0).y - 1) / 2 - 1);
+		float fk = fract(collapse.x);
+		mat3 m3 = mat3(MODEL_MATRIX);
+		v_stood = (VERTEX - MODEL_MATRIX[3].xyz) * m3 / dot(m3[0], m3[0]);
+		vec3 pivot = (MODEL_MATRIX * vec4(texelFetch(collapse_tab, ivec2(pc, 0), 0).xyz, 1.0)).xyz;
+		vec3 off = mix(texelFetch(collapse_tab, ivec2(pc, 1 + 2 * f0), 0).xyz,
+			texelFetch(collapse_tab, ivec2(pc, 1 + 2 * f1), 0).xyz, fk);
+		vec4 q = mix(texelFetch(collapse_tab, ivec2(pc, 2 + 2 * f0), 0),
+			texelFetch(collapse_tab, ivec2(pc, 2 + 2 * f1), 0), fk);
+		// the turn is in the model's frame: carry its axis into the world's
+		q.xyz = m3 * q.xyz / length(m3[0]);
+		q = normalize(q);
+		vec2 g = texelFetch(collapse_ground, ivec2(pc, int(collapse.y)), 0).rg;
+		// the rubble goes into the ground a piece at a time
+		float late = fract(float(pc) * 0.618034);
+		float sunk = clamp(collapse.w * 1.7 - 0.7 * late, 0.0, 1.0);
+		vec3 arm = sunk >= 1.0 ? vec3(0.0) : collapse_rot(q, VERTEX - pivot);
+		VERTEX = pivot + m3 * off + arm;
+		VERTEX.y += mix(g.x, g.y, collapse.z) - 0.5 * sunk * sunk;
+		NORMAL = collapse_rot(q, NORMAL);
+		v_turn = q;
+	}
+#endif
 #ifdef ASC_SPIN
 	v_spin = 0.0;
 	if (COLOR.g < 0.5) {
@@ -230,6 +291,9 @@ void fragment() {
 	vec3 n = normalize(v_nw);
 #ifdef ASC_NORMAL_MAP
 	n = normalize(mat3(MODEL_MATRIX) * (texture(normal_tex, UV).rgb * 2.0 - 1.0));
+#ifdef ASC_COLLAPSE
+	n = collapse_rot(normalize(v_turn), n);
+#endif
 #ifdef ASC_SPIN
 	n = spin_rot(n, normalize(mat3(MODEL_MATRIX) * spin_axis), v_spin);
 #endif
@@ -242,7 +306,32 @@ void fragment() {
 #endif
 	}
 #endif
-#ifdef ASC_SHADE
+#ifdef ASC_COLLAPSE
+	vec2 soot = burn_char(v_stood, v_stood.y / collapse_burn.z, collapse_burn.x);
+	// still lit by its own fire while there is one
+	float lick = bc_noise(vec2(v_stood.x * 2.3 + v_stood.z * 1.7, v_stood.y * 2.6 - TIME * 1.4));
+	base *= vec3(1.0 - soot.x) + vec3(1.0, 0.36, 0.09) * (collapse_burn.y * lick * 0.9);
+#endif
+#ifdef HQ_LIT
+	// OURS (Settings.quality "high"): the colour alone; the sun, its shadows and
+	// the sky light it (hq_light.gdshaderinc).
+	ALBEDO = base * (asc_wind > 0.0 ? HQ_TREE_GAIN : HQ_MODEL_GAIN);
+	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	ROUGHNESS = 0.85;
+	SPECULAR = 0.25;
+#ifdef HQ_RAYS
+	rt_spec = SPECULAR;
+#endif
+	IRRADIANCE = vec4(hq_ambient(n, 1.0), 1.0);
+	if (asc_wind > 0.0) {
+		BACKLIGHT = base * vec3(0.75, 0.80, 0.30);      // sun through the leaves
+	}
+	if (fullbright) {
+		EMISSION = base;
+		ALBEDO = vec3(0.0);
+	}
+	FOG = hq_fog(asc_haze(v_fade) * HQ_HAZE, length(VERTEX));
+#elif defined(ASC_SHADE)
 	ALBEDO = asc_shade(base, n, normalize(CAMERA_POSITION_WORLD - v_asc_wp),
 		normalize(sun_dir), fullbright ? 32.0 : ambient, fullbright ? 0.0 : sun_scale,
 		v_fade, fullbright ? 0.0 : asc_dim_k, 1.0, fullbright ? 0.0 : 1.0);
@@ -255,7 +344,18 @@ void fragment() {
 	ALBEDO = base * exp2(2.2 * (shade - 32.0) / 16.0);
 #endif
 #ifdef VFX_LIGHTS
+#ifdef HQ_LIT
+	EMISSION += vfx_apply(ALBEDO, v_vfx) - ALBEDO;
+#else
 	ALBEDO = vfx_apply(ALBEDO, v_vfx);
+#endif
+#endif
+#ifdef ASC_COLLAPSE
+#ifdef HQ_LIT
+	EMISSION += burn_ember(v_stood, TIME) * soot.y * collapse_burn.y;
+#else
+	ALBEDO += burn_ember(v_stood, TIME) * soot.y * collapse_burn.y;
+#endif
 #endif
 	if (asc_frost > 0.0) {
 		float up = smoothstep(0.15, 0.75, n.y);
@@ -272,5 +372,11 @@ void fragment() {
 	} else if (hover_flat > 0.5) {
 		ALBEDO = tex * pow(200.0 / 255.0, 2.2);
 	}
+#ifdef HQ_LIT
+	if (hover_flat > 0.5) {
+		EMISSION = ALBEDO;
+		ALBEDO = vec3(0.0);
+	}
+#endif
 #endif
 }

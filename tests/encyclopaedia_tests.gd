@@ -229,7 +229,7 @@ func _markup(t) -> void:
 	var toks := Enc.parse("<t>A</t><r><a 63>Go</a><i 5>x<zz>y")
 	var tags := []
 	for k in toks:
-		tags.append(String(k.get("tag", char(int(k.get("c", 0))))))
+		tags.append(String(k["tag"]) if k.has("tag") else char(int(k["c"])))
 	t.check(str(tags) == str(["t", "A", "/t", "r", "a", "G", "o", "/a", "i", "x", "y"]),
 		"markup: tags parsed, unknown <zz> skipped (%s)" % str(tags))
 	var fm := _FM.new()

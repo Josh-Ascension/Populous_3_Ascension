@@ -107,3 +107,15 @@ godot --headless --fixed-fps 60 --path . -- --campaign --campaign-level 14 \
   --quit-on-endgame --route-record "$PWD/tests/data/route_searches/L14.bin" 160 \
   --quit-tick 9000
 ```
+
+## The Mac's traced shadows
+
+[sun_rays.mm](sun_rays/sun_rays.mm) is a second, separate library, for the High quality
+look on a Mac: it traces the sun's shadows with Metal. It needs no `godot-cpp`. Build it
+with the Xcode Command Line Tools:
+
+```bash
+native/build_sun_rays.sh
+```
+
+Without it the look uses shadow maps.

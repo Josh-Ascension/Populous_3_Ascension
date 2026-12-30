@@ -292,10 +292,15 @@ static func defines_for(mat: ShaderMaterial) -> PackedStringArray:
 	# no share handed back to Godot's lights.
 	if bigfade and mat.get_shader_parameter("water_bigfade") == true \
 			and is_equal_approx(float(mat.get_shader_parameter("engine_shading")), 1.0):
-		d.append("TERRAIN_UNLIT")
+		# The High quality look (OURS, Settings.quality) lights the ground for
+		# real instead: recorded on the material by Main._apply_ground_look.
+		var hq: bool = mat.get_shader_parameter("hq_lit") == true
+		d.append("TERRAIN_HQ" if hq else "TERRAIN_UNLIT")
+		if hq and mat.get_shader_parameter("hq_rays") == true:
+			d.append("HQ_RAYS")            # its sun shadows are traced (render/SunRays.gd)
 		# Cast shadows on the unlit ground (OURS, Settings.shadows): recorded
 		# on the material by Main._apply_ground_look like ground_scars.
-		if mat.get_shader_parameter("ground_shadows") == true:
+		if not hq and mat.get_shader_parameter("ground_shadows") == true:
 			d.append("TERRAIN_SHADOWS")
 	if mat.get_shader_parameter("use_fog") == true:
 		d.append("TERRAIN_FOG")

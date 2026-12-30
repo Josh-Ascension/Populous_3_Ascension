@@ -389,10 +389,10 @@ static func _modulate(src: Image, rgb: Vector3i) -> Image:
 	for y in range(src.get_height()):
 		for x in range(src.get_width()):
 			var c := src.get_pixel(x, y)
-			out.set_pixel(x, y, Color(
-				c.r * float(rgb.x) / 255.0,
-				c.g * float(rgb.y) / 255.0,
-				c.b * float(rgb.z) / 255.0, c.a))
+			# Whole numbers, cut off as the original's 8-bit multiply does it:
+			# set_pixel cut fractions off itself until Godot 4.8, which rounds.
+			out.set_pixel(x, y, Color8(c.r8 * rgb.x / 255, c.g8 * rgb.y / 255,
+				c.b8 * rgb.z / 255, c.a8))
 	return out
 
 

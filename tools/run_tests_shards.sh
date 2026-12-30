@@ -19,7 +19,7 @@ set -uo pipefail
 # shellcheck source=tools/engine_errors.sh
 source "$(dirname "${BASH_SOURCE[0]}")/engine_errors.sh"
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}"
+GODOT="${GODOT:-$("$(dirname "${BASH_SOURCE[0]}")/godot_bin.sh")}"
 N="${1:-4}"
 shift || true
 WANT=" $* "

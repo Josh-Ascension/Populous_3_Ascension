@@ -1,13 +1,13 @@
 {
  "unit": "warrior",
  "rig": "warrior.glb",
- "vat_width": 3475,
- "rig_vertices": 8156,
- "vat_height": 692,
- "mesh_vertices": 6810,
- "triangles": 3300,
- "source_triangles": 4673,
- "height_m": 1.7192,
+ "vat_width": 1931,
+ "rig_vertices": 4837,
+ "vat_height": 713,
+ "mesh_vertices": 3977,
+ "triangles": 3262,
+ "source_triangles": 3262,
+ "height_m": 1.7034,
  "clips": {
   "stand": {
    "row": 0,
@@ -15,7 +15,7 @@
    "loop": true,
    "src": "warrior.glb#Idle",
    "fps": 7.499999701976788,
-   "travel": 0.0008
+   "travel": 0.0009
   },
   "run": {
    "row": 24,
@@ -23,7 +23,7 @@
    "loop": true,
    "src": "warrior.glb#Run",
    "fps": 24.0,
-   "travel": 0.0127
+   "travel": 0.0131
   },
   "chop": {
    "row": 36,
@@ -31,7 +31,7 @@
    "loop": true,
    "src": "warrior.glb#Axe@80-112",
    "fps": 18.0,
-   "travel": 0.0676
+   "travel": 0.07
   },
   "hammer": {
    "row": 60,
@@ -39,7 +39,7 @@
    "loop": true,
    "src": "warrior.glb#Hammer@6-41",
    "fps": 16.457142857142856,
-   "travel": 0.0844
+   "travel": 0.0873
   },
   "carry": {
    "row": 84,
@@ -47,7 +47,7 @@
    "loop": true,
    "src": "warrior.glb#Carry@6-58",
    "fps": 11.076923076923077,
-   "travel": 0.0203
+   "travel": 0.0211
   },
   "die": {
    "row": 108,
@@ -55,7 +55,7 @@
    "loop": false,
    "src": "warrior.glb#dying",
    "fps": 13.84615435402776,
-   "travel": 0.4137
+   "travel": 0.4281
   },
   "fly": {
    "row": 132,
@@ -63,7 +63,7 @@
    "loop": true,
    "src": "warrior.glb#Fall1",
    "fps": 6.6666671376169795,
-   "travel": 0.0056
+   "travel": 0.0058
   },
   "knocked": {
    "row": 156,
@@ -71,7 +71,7 @@
    "loop": false,
    "src": "warrior.glb#falling_down",
    "fps": 13.333334275233959,
-   "travel": 0.4569
+   "travel": 0.4727
   },
   "swim": {
    "row": 180,
@@ -79,7 +79,7 @@
    "loop": true,
    "src": "warrior.glb#Swim",
    "fps": 6.6666671376169795,
-   "travel": 0.9339
+   "travel": 0.9664
   },
   "sit": {
    "row": 204,
@@ -135,7 +135,7 @@
    "loop": false,
    "src": "warrior.glb#mx_jump",
    "fps": 3.797468358728103,
-   "travel": 0.625
+   "travel": 0.6467
   },
   "throw": {
    "row": 278,
@@ -151,7 +151,7 @@
    "loop": true,
    "src": "warrior.glb#mx_electrocuted@1-80",
    "fps": 3.037974683544304,
-   "travel": 0.0699
+   "travel": 0.0723
   },
   "paddle": {
    "row": 300,
@@ -167,7 +167,7 @@
    "loop": true,
    "src": "warrior.glb#Cheer",
    "fps": 8.181818004482052,
-   "travel": 0.0061
+   "travel": 0.0063
   },
   "cheer_a": {
    "row": 324,
@@ -175,7 +175,7 @@
    "loop": true,
    "src": "warrior.glb#mx_cheer_a",
    "fps": 3.448275790014204,
-   "travel": 0.0007
+   "travel": 0.0008
   },
   "cheer_b": {
    "row": 334,
@@ -199,7 +199,7 @@
    "loop": false,
    "src": "warrior.glb#mx_death",
    "fps": 2.6666665930806874,
-   "travel": 0.4653
+   "travel": 0.4815
   },
   "pushups": {
    "row": 366,
@@ -207,7 +207,7 @@
    "loop": true,
    "src": "warrior.glb#mx_pushups",
    "fps": 7.826086484980296,
-   "travel": 0.0074
+   "travel": 0.0077
   },
   "push_out": {
    "row": 378,
@@ -215,7 +215,7 @@
    "loop": true,
    "src": "warrior.glb#mx_push_out_building",
    "fps": 2.2499999476131065,
-   "travel": 0.4802
+   "travel": 0.4969
   },
   "push_stop": {
    "row": 390,
@@ -223,7 +223,7 @@
    "loop": false,
    "src": "warrior.glb#mx_push_stop",
    "fps": 1.9354839435353142,
-   "travel": 0.3725
+   "travel": 0.3854
   },
   "pray": {
    "row": 400,
@@ -231,7 +231,7 @@
    "loop": true,
    "src": "warrior.glb#sm_pray",
    "fps": 4.033613448408682,
-   "travel": 0.015
+   "travel": 0.0155
   },
   "spirit": {
    "row": 416,
@@ -239,7 +239,7 @@
    "loop": true,
    "src": "warrior.glb#sm_spirit",
    "fps": 2.016806724204341,
-   "travel": 0.0153
+   "travel": 0.0159
   },
   "scratch": {
    "row": 424,
@@ -247,7 +247,7 @@
    "loop": false,
    "src": "warrior.glb#Confused_Scratch@24-80",
    "fps": 5.142857142857143,
-   "travel": 0.1478
+   "travel": 0.1529
   },
   "look": {
    "row": 436,
@@ -255,7 +255,7 @@
    "loop": true,
    "src": "warrior.glb#Short_Breathe_and_Look_Around",
    "fps": 1.595744583713577,
-   "travel": 0.0118
+   "travel": 0.0122
   },
   "idle3": {
    "row": 446,
@@ -263,7 +263,7 @@
    "loop": true,
    "src": "warrior.glb#Idle_3",
    "fps": 1.5062761746694042,
-   "travel": 0.0204
+   "travel": 0.0211
   },
   "idle7": {
    "row": 458,
@@ -271,7 +271,7 @@
    "loop": true,
    "src": "warrior.glb#Idle_7",
    "fps": 1.7224880697166054,
-   "travel": 0.0038
+   "travel": 0.0039
   },
   "stretch_arms": {
    "row": 470,
@@ -279,7 +279,7 @@
    "loop": true,
    "src": "warrior.glb#mx_idle_stretch_arms",
    "fps": 1.3533835173279967,
-   "travel": 0.001
+   "travel": 0.0011
   },
   "stretch_neck": {
    "row": 482,
@@ -287,7 +287,7 @@
    "loop": true,
    "src": "warrior.glb#mx_idle_stretch_neck",
    "fps": 3.125000064998556,
-   "travel": 0.0034
+   "travel": 0.0035
   },
   "getup": {
    "row": 492,
@@ -295,7 +295,7 @@
    "loop": false,
    "src": "warrior.glb#mx_getup",
    "fps": 4.444444554005797,
-   "travel": 0.0224
+   "travel": 0.0231
   },
   "slash": {
    "row": 504,
@@ -319,7 +319,7 @@
    "loop": true,
    "src": "warrior.glb#sm_drown@40-60",
    "fps": 24.0,
-   "travel": 0.0382
+   "travel": 0.0395
   },
   "die_back_thrown": {
    "row": 572,
@@ -327,7 +327,7 @@
    "loop": false,
    "src": "warrior.glb#sm_d_back_thrown@13-43",
    "fps": 9.6,
-   "travel": 1.4674
+   "travel": 1.5184
   },
   "die_back_stagger": {
    "row": 584,
@@ -335,7 +335,7 @@
    "loop": false,
    "src": "warrior.glb#sm_d_back_stagger@22-55",
    "fps": 8.727272727272727,
-   "travel": 0.638
+   "travel": 0.6601
   },
   "die_knees_side": {
    "row": 596,
@@ -343,7 +343,7 @@
    "loop": false,
    "src": "warrior.glb#sm_d_knees_side@25-55",
    "fps": 9.6,
-   "travel": 0.3857
+   "travel": 0.3991
   },
   "die_twist_face": {
    "row": 608,
@@ -351,7 +351,7 @@
    "loop": false,
    "src": "warrior.glb#sm_d_twist_face@4-24",
    "fps": 14.4,
-   "travel": 0.5011
+   "travel": 0.5185
   },
   "die_crumple": {
    "row": 620,
@@ -359,7 +359,7 @@
    "loop": false,
    "src": "warrior.glb#sm_d_crumple@1-24",
    "fps": 12.521739130434783,
-   "travel": 0.6745
+   "travel": 0.698
   },
   "die_lightning": {
    "row": 632,
@@ -367,7 +367,7 @@
    "loop": false,
    "src": "warrior.glb#sm_d_lightning@22-52",
    "fps": 9.6,
-   "travel": 0.6495
+   "travel": 0.6721
   },
   "die_fire": {
    "row": 644,
@@ -375,7 +375,7 @@
    "loop": false,
    "src": "warrior.glb#sm_d_fire@30-66",
    "fps": 8.0,
-   "travel": 0.3801
+   "travel": 0.3933
   },
   "die_melee": {
    "row": 656,
@@ -383,7 +383,7 @@
    "loop": false,
    "src": "warrior.glb#sm_d_melee@17-50",
    "fps": 8.727272727272727,
-   "travel": 0.7476
+   "travel": 0.7736
   },
   "die_blast": {
    "row": 668,
@@ -391,7 +391,7 @@
    "loop": false,
    "src": "warrior.glb#sm_d_blast@1-34",
    "fps": 8.727272727272727,
-   "travel": 0.9926
+   "travel": 1.0271
   },
   "die_swarm": {
    "row": 680,
@@ -399,25 +399,33 @@
    "loop": false,
    "src": "warrior.glb#sm_d_swarm@25-64",
    "fps": 7.384615384615385,
-   "travel": 0.3312
+   "travel": 0.3427
+  },
+  "sword_thrust": {
+   "row": 692,
+   "frames": 21,
+   "loop": false,
+   "src": "warrior.glb#sm_sword_thrust",
+   "fps": 10.500000182539228,
+   "travel": 0.0
   }
  },
  "bounds": [
   [
-   -0.8845,
-   -0.1502,
-   -1.0072
+   -0.8514,
+   -0.1349,
+   -0.9749
   ],
   [
-   0.6294,
-   1.524,
-   0.703
+   0.663,
+   1.5457,
+   0.6755
   ]
  ],
  "mask_lo": 0.023529411764705882,
  "mask_hi": 0.0784313725490196,
- "panel_luma_lo": 0.1723,
- "panel_luma_hi": 0.2925,
+ "panel_luma_lo": 0.1719,
+ "panel_luma_hi": 0.3573,
  "tribes": [
   {
    "tile": 16,

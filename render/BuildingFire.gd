@@ -242,6 +242,11 @@ func turns_left() -> int:
 	return _turns_left
 
 
+# Turns since it was lit.
+func age_turns() -> int:
+	return _turns
+
+
 # The Ascension look draws its own fire and hides the obj012 panels. The flame
 # itself (its course, sound, light, shade source and end mark) runs unchanged.
 func set_model_visible(on: bool) -> void:

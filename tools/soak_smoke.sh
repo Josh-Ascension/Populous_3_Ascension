@@ -15,7 +15,7 @@
 # Exit: 0 clean, 1 script errors found, 2 a run hung or died without finishing.
 set -u
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}"
+GODOT="${GODOT:-$("$(dirname "${BASH_SOURCE[0]}")/godot_bin.sh")}"
 TICKS="${SOAK_TICKS:-1500}"
 TIMEOUT="${SOAK_TIMEOUT:-900}"
 LEVELS=("$@")

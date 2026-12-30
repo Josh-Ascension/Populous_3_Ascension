@@ -33,10 +33,14 @@ const MenuStyle = preload("res://ui/MenuStyle.gd")
 const BuildInfo = preload("res://BuildInfo.gd")
 const LaunchArgs = preload("res://LaunchArgs.gd")
 const VfxLights = preload("res://render/VfxLights.gd")
+const SunRays = preload("res://render/SunRays.gd")
 
 const STAMP := "user://graphics_ready.cfg"
 const CACHE_DIR := "user://shader_cache"
 const MANIFEST := "res://ascension_data/shader_manifest.json"
+# What the High quality look (Settings.quality) draws with besides: prepared only
+# for a player who has it on, on the first level opened with it.
+const MANIFEST_HIGH := "res://ascension_data/shader_manifest_high.json"
 const SHADER_DIRS := ["res://render", "res://render/vfx", "res://ui"]
 const FE_FONT_DIR := "res://gamedata/fe_fonts/"
 const FONT_TEXT := 3
@@ -57,6 +61,8 @@ const FENCE := "shader_type particles;\nvoid start() { CUSTOM.x = %f; }\n"
 const FAMILIES := 12            # about how many spell families warm
 const QUIET_FRAMES := 4         # frames with no family asking = all warmed
 
+var high := false               # Main sets it: the High quality look is on
+var rays := false               # ...with traced sun shadows
 var _view: Control = null
 var _part := 0
 var _frac := 0.0
@@ -85,22 +91,33 @@ static func wanted(settings) -> bool:
 		return false
 	return needed(String(settings.edition), "--shot" in args,
 		DisplayServer.get_name() == "headless", "--prep-graphics" in args,
-		DirAccess.dir_exists_absolute(CACHE_DIR), stamped(), fingerprint())
+		DirAccess.dir_exists_absolute(CACHE_DIR), stamped(is_high(settings)),
+		fingerprint(is_high(settings)))
 
 
-static func stamped() -> String:
+# High's sun shadows will be traced here.
+static func is_rayed(settings) -> bool:
+	return is_high(settings) and str(settings.sun_shadows) == "traced" and SunRays.available()
+
+
+static func is_high(settings) -> bool:
+	return settings != null and str(settings.quality) == "high"
+
+
+static func stamped(high := false) -> String:
 	var c := ConfigFile.new()
-	return String(c.get_value("graphics", "ready", "")) if c.load(STAMP) == OK else ""
+	return String(c.get_value("graphics", "ready_high" if high else "ready", "")) if c.load(STAMP) == OK else ""
 
 
-static func fingerprint() -> String:
+static func fingerprint(high := false) -> String:
 	var h := HashingContext.new()
 	h.start(HashingContext.HASH_SHA256)
 	for s in [BuildInfo.label(), Engine.get_version_info().get("string", ""),
 			RenderingServer.get_video_adapter_name(),
 			RenderingServer.get_video_adapter_api_version(),
 			OS.get_name(), OS.get_version(),
-			FileAccess.get_file_as_string(MANIFEST)]:
+			FileAccess.get_file_as_string(MANIFEST),
+			FileAccess.get_file_as_string(MANIFEST_HIGH) if high else ""]:
 		h.update((String(s) + "\n").to_utf8_buffer())
 	for path in shader_files():
 		h.update((path + "\n" + base_code(path) + "\n").to_utf8_buffer())
@@ -150,10 +167,30 @@ static func entry_code(e: Dictionary) -> String:
 # A fourth number, 1, means it was seen fading out (instance transparency).
 # Returns [[text, draw], ..], or [[{"class", ..}, draw], ..] for one of Godot's
 # own materials, whose shader the engine writes from its settings.
-static func manifest() -> Array:
+static func manifest(high := false, rays := false) -> Array:
+	var out := _read_list(MANIFEST)
+	if high:
+		out.append_array(_read_list(MANIFEST_HIGH))
+		if rays:
+			for e in out:
+				if e[0] is String:
+					e[0] = rayed(e[0])
+	return out
+
+
+# A lit shader as it is with traced sun shadows (render/SunRays.gd): the define
+# goes in straight after the lit one, as AscShade, TerrainMaterial and
+# GroundScatter put it. So the one list serves both kinds of shadow.
+static func rayed(code: String) -> String:
+	for d in ["\n#define HQ_LIT\n", "\n#define TERRAIN_HQ\n"]:
+		code = code.replace(d, d + "#define HQ_RAYS\n")
+	return code
+
+
+static func _read_list(path: String) -> Array:
 	var out: Array = []
-	var d = JSON.parse_string(FileAccess.get_file_as_string(MANIFEST)) \
-		if FileAccess.file_exists(MANIFEST) else null
+	var d = JSON.parse_string(FileAccess.get_file_as_string(path)) \
+		if FileAccess.file_exists(path) else null
 	if not (d is Array):
 		return out
 	for e in d:
@@ -301,7 +338,7 @@ func compile_shaders() -> void:
 	await get_tree().process_frame
 	var back := get_viewport().get_camera_3d()
 	var stage := _make_stage()
-	var list := manifest()
+	var list := manifest(high, rays)
 	for i in range(list.size()):
 		await _show(0, float(i) / list.size(),
 			"Land and people" if i * 3 < list.size() else "Spells")
@@ -488,6 +525,8 @@ static func materials_of(n: Node) -> Array:
 		for i in range(n.draw_passes):
 			if n.get_draw_pass_mesh(i) != null:
 				meshes.append(n.get_draw_pass_mesh(i))
+	elif n is Trail3D:
+		out.append(n.material)
 	elif n is WorldEnvironment and n.environment != null and n.environment.sky != null:
 		out.append(n.environment.sky.sky_material)
 	for m in meshes:
@@ -526,7 +565,10 @@ func warm_effects(each_frame: Callable) -> void:
 
 func finish() -> void:
 	var c := ConfigFile.new()
-	c.set_value("graphics", "ready", fingerprint())
+	c.load(STAMP)
+	c.set_value("graphics", "ready", fingerprint())     # the high list holds the other
+	if high:
+		c.set_value("graphics", "ready_high", fingerprint(true))
 	c.save(STAMP)
 	queue_free()
 

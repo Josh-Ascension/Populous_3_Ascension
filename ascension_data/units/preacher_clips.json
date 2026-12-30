@@ -1,5 +1,5 @@
 {
- "_doc": "Ascension 3D PREACHER (the retargeted turbaned desert warrior; shares the brave's banks; the preach banks 20-24 have no clip yet and stay on the sprite): which baked clip (warrior.json) plays for which engine animation. OURS (docs/ascension/units.md). Keys of 'banks' are VSTART banks (gamedata/animations.json) as UnitSprite.bank holds them; the phase into the clip is driven by the sprite's own frame counter (UnitSprite._frame, the engine's +0x39), so the model changes pose on exactly the turn the sprite would. 'cycles' = how many plays of the sprite bank make one play of the clip (a 4 s idle under a 0.5 s stand bank is 8); a loop counter on the frame wrap keeps it engine-driven. 'phase' pins a 1-frame bank to one point of a clip; 'warp' re-times a clip so its key poses land on the bank's frames (UnitModels.warp). A bank not listed, or a person not of 'subtypes', is drawn with the sprite.",
+ "_doc": "Ascension 3D PREACHER (the retargeted turbaned desert warrior; shares the brave's banks): which baked clip (warrior.json) plays for which engine animation. OURS (docs/ascension/units.md). Keys of 'banks' are VSTART banks (gamedata/animations.json) as UnitSprite.bank holds them; the phase into the clip is driven by the sprite's own frame counter (UnitSprite._frame, the engine's +0x39), so the model changes pose on exactly the turn the sprite would. 'cycles' = how many plays of the sprite bank make one play of the clip (a 4 s idle under a 0.5 s stand bank is 8); a loop counter on the frame wrap keeps it engine-driven. 'phase' pins a 1-frame bank to one point of a clip; 'warp' re-times a clip so its key poses land on the bank's frames (UnitModels.warp). A bank not listed, or a person not of 'subtypes', is drawn with the sprite.",
  "unit": "preacher",
  "subtypes": [
   4
@@ -231,29 +231,37 @@
    "anim": "S_ANIM_RELIGIOUS_RISE"
   },
   "20": {
-   "clip": "preach",
-   "anim": "S_ANIM_RELIGIOUS_BOOK_OUT",
-   "cycles": 16
+   "clip": "book_out",
+   "anim": "S_ANIM_RELIGIOUS_BOOK_OUT"
   },
   "21": {
-   "clip": "preach",
+   "clip": "sermon_read",
    "anim": "S_ANIM_RELIGIOUS_PREACH",
    "cycles": 16
   },
   "22": {
-   "clip": "preach",
+   "clip": "sermon_one",
    "anim": "S_ANIM_RELIGIOUS_PREACH_ONE",
-   "cycles": 10
+   "cycles": 1
   },
   "23": {
-   "clip": "preach",
+   "clip": "sermon_two",
    "anim": "S_ANIM_RELIGIOUS_PREACH_TWO",
-   "cycles": 5
+   "cycles": 1
   },
   "24": {
-   "clip": "preach",
+   "clip": "book_out",
    "anim": "S_ANIM_RELIGIOUS_BOOK_IN",
-   "cycles": 16
+   "warp": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     0
+    ]
+   ]
   },
   "17": {
    "clip": "throw",

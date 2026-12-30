@@ -59,6 +59,9 @@ mapped to the same canonical (Mixamo, prefix stripped) names through its own tab
   * `smpl`   a Meshy text-to-motion FBX (SMPL-H: Pelvis, L_Hip, Spine1..3, L_Collar ...):
              --smpl NAME=FILE ... (the action is named `sm_<NAME>`).
 
+  * `soma`   a Meshy text-to-motion BVH ("swift" mode: Hips, Spine1..2, Chest, LeftLeg, LeftShin ...):
+             --bvh NAME=FILE ... (the action is named `sm_<NAME>`, like the FBX ones).
+
 and a TARGET may be `mixamo` (the web-rigged units) or `api` (the brave itself, so the
 Mixamo/Meshy clips reach him too). Rotation is solved in WORLD space for the source (the
 FBX armature object carries a 90 degree turn and a 0.01 scale, which a bone matrix in
@@ -82,6 +85,7 @@ ap.add_argument("--out", required=True)
 ap.add_argument("--report", default="")
 ap.add_argument("--mixamo", nargs="*", default=[])
 ap.add_argument("--smpl", nargs="*", default=[], help="NAME=FILE.fbx")
+ap.add_argument("--bvh", nargs="*", default=[], help="NAME=FILE.bvh")
 args = ap.parse_args(argv)
 
 # CANONICAL bone names are the web rig's, the `mixamorig:` prefix stripped. Each skeleton
@@ -103,6 +107,13 @@ for _sd, _p in (("Left", "L_"), ("Right", "R_")):
     for _a, _b in (("Collar", "Shoulder"), ("Shoulder", "Arm"), ("Elbow", "ForeArm"), ("Wrist", "Hand"),
                    ("Hip", "UpLeg"), ("Knee", "Leg"), ("Ankle", "Foot"), ("Foot", "ToeBase")):
         SMPL_TO_CANON[_p + _a] = _sd + _b
+# the BVH skeleton of Meshy's "swift" text-to-motion -> canonical
+SOMA_TO_CANON = {"Hips": "Hips", "Spine1": "Spine", "Spine2": "Spine1", "Chest": "Spine2",
+                 "Neck1": "Neck", "Head": "Head", "HeadEnd": "HeadTop_End"}
+for _sd in SIDES:
+    for _a, _b in (("Shoulder", "Shoulder"), ("Arm", "Arm"), ("ForeArm", "ForeArm"), ("Hand", "Hand"),
+                   ("Leg", "UpLeg"), ("Shin", "Leg"), ("Foot", "Foot"), ("ToeBase", "ToeBase")):
+        SOMA_TO_CANON[_sd + _a] = _sd + _b
 # the canonical bone a limb axis points at (head of the child bone)
 CHILD = {"Hips": "Spine", "Spine": "Spine1", "Spine1": "Spine2", "Spine2": "Neck", "Neck": "Head",
          "Head": "HeadTop_End"}
@@ -111,7 +122,8 @@ for _sd in SIDES:
                   _sd + "UpLeg": _sd + "Leg", _sd + "Leg": _sd + "Foot", _sd + "Foot": _sd + "ToeBase"})
 # a hand's child, where the rig has finger bones: (family -> this rig's bone name by side)
 HAND_FINGER = {"mixamo": {"Left": "mixamorig:LeftHandMiddle1", "Right": "mixamorig:RightHandMiddle1"},
-               "smpl": {"Left": "L_Middle1", "Right": "R_Middle1"}}
+               "smpl": {"Left": "L_Middle1", "Right": "R_Middle1"},
+               "soma": {"Left": "LeftHandMiddle1", "Right": "RightHandMiddle1"}}
 
 scene = bpy.context.scene
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -134,6 +146,8 @@ def rig_kind(arm):
         return "api"
     if "Pelvis" in n and "L_Hip" in n:
         return "smpl"
+    if "Chest" in n and "LeftShin" in n:
+        return "soma"
     raise SystemExit("unknown skeleton family: %s" % list(n.keys())[:8])
 
 
@@ -145,7 +159,7 @@ def canon_names(arm, kind):
             if "mixamorig:" + c in arm.data.bones:
                 out[c] = "mixamorig:" + c
     else:
-        table = API_TO_CANON if kind == "api" else SMPL_TO_CANON
+        table = {"api": API_TO_CANON, "smpl": SMPL_TO_CANON, "soma": SOMA_TO_CANON}[kind]
         for nm, c in table.items():
             if nm in arm.data.bones:
                 out[c] = nm
@@ -238,10 +252,15 @@ def harvest(path, rename=None):
 
 
 def harvest_fbx(path, out_name):
-    """An FBX with its OWN armature (Mixamo: a T-pose per file; Meshy motion: SMPL-H)."""
+    """An FBX or BVH with its OWN armature (Mixamo: a T-pose per file; Meshy motion: SMPL-H, or
+    the BVH skeleton, whose importer turns Y up / +Z ahead into the scene's Z up / -Y ahead)."""
     before_obj = set(bpy.data.objects)
     before_act = set(bpy.data.actions)
-    bpy.ops.import_scene.fbx(filepath=path)
+    if path.lower().endswith(".bvh"):
+        bpy.ops.import_anim.bvh(filepath=path, global_scale=0.01, use_fps_scale=False,
+                                update_scene_fps=False, update_scene_duration=False)
+    else:
+        bpy.ops.import_scene.fbx(filepath=path)
     new_objs = set(bpy.data.objects) - before_obj
     arm = next(o for o in new_objs if o.type == 'ARMATURE')
     for o in new_objs:
@@ -268,7 +287,7 @@ if args.run:
     harvest(args.run, "Run")
 for p in args.mixamo:
     harvest_fbx(p, "mx_" + os.path.splitext(os.path.basename(p))[0])
-for spec in args.smpl:
+for spec in args.smpl + args.bvh:
     nm, p = spec.split("=", 1)
     harvest_fbx(p, "sm_" + nm)
 print("RETARGET sources:", {k: (round(v[1], 2), round(v[2], 2)) for k, v in src_actions.items()})

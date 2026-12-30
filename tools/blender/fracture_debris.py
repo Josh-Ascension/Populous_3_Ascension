@@ -451,4 +451,5 @@ def main():
         sys.exit("pack_debris failed")
 
 
-main()
+if __name__ == "__main__":     # sim_collapse.py imports the cutting functions
+    main()

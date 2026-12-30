@@ -29,7 +29,11 @@ shader_type spatial;
 // frame). Nothing else in here changes meaning: the shade normal was already
 // being pushed through MODEL_MATRIX by hand, and the haze depth now goes
 // through VIEW_MATRIX instead of MODELVIEW_MATRIX — the same product.
+#ifdef HQ_LIT
+render_mode cull_disabled, depth_draw_opaque, world_vertex_coords;
+#else
 render_mode unshaded, cull_disabled, depth_draw_opaque, world_vertex_coords;
+#endif
 
 // THE FILTERING OPTION (DECODED 2026-11-05, formats/menu-system.md 12).
 // D3DPopTB.exe filters a model face's texture BILINEARLY: the face commands
@@ -141,6 +145,13 @@ varying flat float v_shade;
 varying flat vec3 v_asc_n;
 varying flat float v_asc_fade;
 varying vec3 v_asc_wp;
+#endif
+#ifdef HQ_LIT
+#include "res://render/hq_light.gdshaderinc"
+const float HQ_MODEL_GAIN = 0.85;
+#ifdef HQ_RAYS
+#include "res://render/sun_rays.gdshaderinc"
+#endif
 #endif
 #ifdef VFX_LIGHTS
 #include "res://render/vfx_lights.gdshaderinc"
@@ -277,7 +288,23 @@ void fragment() {
 	// space — while `source_color` hands us linear. Multiplying linearly
 	// would under-apply it (1.47x in sRGB is 1.47^2.2 in linear), so fold
 	// the gamma into the exponent: (s*m)^2.2 == s^2.2 * m^2.2.
-#ifdef ASC_SHADE
+#ifdef HQ_LIT
+	// OURS (Settings.quality "high"): the colour alone, lit by Godot's sun. The
+	// decoded faces are wound both ways, so the normal is the stored one.
+	ALBEDO = base.rgb * HQ_MODEL_GAIN;
+	NORMAL = normalize((VIEW_MATRIX * vec4(v_asc_n, 0.0)).xyz);
+	ROUGHNESS = 0.9;
+	SPECULAR = 0.2;
+#ifdef HQ_RAYS
+	rt_spec = SPECULAR;
+#endif
+	IRRADIANCE = vec4(hq_ambient(v_asc_n, 1.0), 1.0);
+	if (sun_scale <= 0.0) {
+		EMISSION = base.rgb;
+		ALBEDO = vec3(0.0);
+	}
+	FOG = hq_fog(asc_haze(v_asc_fade) * HQ_HAZE, length(VERTEX));
+#elif defined(ASC_SHADE)
 	// OURS: sun_scale 0 marks the fullbright materials (PolyDrawMode 0x03),
 	// which take the haze but no sky cast and no rim.
 	ALBEDO = asc_shade(base.rgb, v_asc_n, normalize(CAMERA_POSITION_WORLD - v_asc_wp),
@@ -292,13 +319,23 @@ void fragment() {
 	}
 #endif
 #ifdef VFX_LIGHTS
+#ifdef HQ_LIT
+	EMISSION += vfx_apply(ALBEDO, v_vfx) - ALBEDO;
+#else
 	ALBEDO = vfx_apply(ALBEDO, v_vfx);
+#endif
 #endif
 	if (hover_flat > 1.5) {
 		ALBEDO = base.rgb;
 	} else if (hover_flat > 0.5) {
 		ALBEDO = base.rgb * pow(200.0 / 255.0, 2.2);
 	}
+#ifdef HQ_LIT
+	if (hover_flat > 0.5) {
+		EMISSION = ALBEDO;
+		ALBEDO = vec3(0.0);
+	}
+#endif
 	// NO `ALPHA = base.a` here. Writing ALPHA at all puts the material on
 	// Godot's alpha-blended path, which drops per-pixel depth sorting — and
 	// with cull_disabled that renders every model see-through, back faces

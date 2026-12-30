@@ -11,7 +11,7 @@
 set -uo pipefail
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [ -z "${GODOT:-}" ] && [ -f "$HOME/.godot_env" ] && source "$HOME/.godot_env"
-GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}"
+GODOT="${GODOT:-$("$(dirname "${BASH_SOURCE[0]}")/godot_bin.sh")}"
 TICKS="${1:-20000}"; shift || true
 LEVELS=("$@"); [ ${#LEVELS[@]} -eq 0 ] && LEVELS=(14 24)
 OUT="${OUT:-$(mktemp -d)}"; mkdir -p "$OUT"

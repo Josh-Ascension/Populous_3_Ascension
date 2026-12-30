@@ -109,26 +109,8 @@
    "anim": "S_ANIM_BRAVE_SCRATCH"
   },
   "13": {
-   "clip": "punch",
-   "anim": "S_ANIM_WARRIOR_PUNCH",
-   "warp": [
-    [
-     0,
-     0
-    ],
-    [
-     0.33,
-     0.43
-    ],
-    [
-     0.5,
-     0.6
-    ],
-    [
-     1,
-     1
-    ]
-   ]
+   "clip": "sword_thrust",
+   "anim": "S_ANIM_WARRIOR_PUNCH"
   },
   "25": {
    "clip": "kick",

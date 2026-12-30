@@ -29,7 +29,7 @@ on:
     branches: [linux-build]
 
 env:
-  GODOT_VER: "4.6.3"
+  GODOT_VER: "4.8"
 
 jobs:
   ffmpeg:
@@ -152,8 +152,12 @@ jobs:
           curl -fsSL --retry 3 -o b.zip https://github.com/Josh-Ascension/Populous_3_Ascension/releases/download/v0.1.0-beta.3/PopulousAscension-2776d634-windows.zip
           echo "6efb656ebc233682a34286c7c3f0102e55627d36865dfe006c6217a2d45f1a4f  b.zip" | sha256sum -c
           7z x -y b.zip > /dev/null && rm b.zip
-          curl -fsSL --retry 3 -o g.zip https://github.com/godotengine/godot/releases/download/4.6.3-stable/Godot_v4.6.3-stable_win64.exe.zip
+          curl -fsSL --retry 3 -o g.zip https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_win64.exe.zip
           7z x -y -ogodot g.zip > /dev/null
+          # Beta 3's program is Godot 4.6.3, which cannot open a 4.8 PCK: use 4.8's.
+          curl -fsSL --retry 3 -o t.tpz https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
+          7z e -y -otemplates t.tpz templates/windows_release_x86_64.exe > /dev/null && rm t.tpz
+          cp templates/windows_release_x86_64.exe PopulousAscension/PopulousAscension.exe
       - uses: actions/download-artifact@v4
         with:
           name: native-windows
@@ -166,7 +170,7 @@ jobs:
           echo '{"id": "nativecheck", "date": "2026-12-17"}' > "$S/build_info.json"
           git show HEAD:gamedata/level_variants.json > "$S/release/level_variants.json"
           rm "$RUNNER_TEMP/PopulousAscension/PopulousAscension.pck"
-          "$RUNNER_TEMP"/godot/Godot_v4.6.3-stable_win64_console.exe --headless --path "$(cygpath -w "$S")" \
+          "$RUNNER_TEMP"/godot/Godot_v4.8-stable_win64_console.exe --headless --path "$(cygpath -w "$S")" \
             --export-pack "Windows (tester)" "$(cygpath -w "$RUNNER_TEMP/PopulousAscension/PopulousAscension.pck")" > "$RUNNER_TEMP/export.log" 2>&1 || true
           ls -l "$RUNNER_TEMP/PopulousAscension"; [ -s "$RUNNER_TEMP/PopulousAscension/PopulousAscension.pck" ] || { tail -40 "$RUNNER_TEMP/export.log"; exit 1; }
       - name: Start it; the route library must load
@@ -296,7 +300,8 @@ jobs:
           done 2>/dev/null | sort -V > "$RUNNER_TEMP/glibc.txt"
           tail -5 "$RUNNER_TEMP/glibc.txt"
           max="$(tail -1 "$RUNNER_TEMP/glibc.txt" | sed 's/GLIBC_\([0-9.]*\).*/\1/')"
-          [ "$(printf '%s\n2.31\n' "$max" | sort -V | tail -1)" = 2.31 ] || { echo "needs glibc $max, newer than 2.31"; exit 1; }
+          # 2.34 is what Godot 4.8's own Linux program needs (Ubuntu 22.04, Debian 12, SteamOS 3)
+          [ "$(printf '%s\n2.34\n' "$max" | sort -V | tail -1)" = 2.34 ] || { echo "needs glibc $max, newer than 2.34"; exit 1; }
       - name: Start the package on a virtual screen
         if: ${{ !cancelled() }}
         run: |

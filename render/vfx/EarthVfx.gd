@@ -36,6 +36,7 @@ const WARM_TURNS := 6
 var settings = null
 var world = null
 var camera: Camera3D = null
+var rays := false                # the traced sun is on (Main._sun_rays)
 var _live: Array = []            # {"e", "spell", "v", "node", "warm"}
 var _frame_src: ShaderMaterial = null
 var _warm_sig := ""

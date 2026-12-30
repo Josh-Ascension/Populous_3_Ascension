@@ -284,12 +284,32 @@ static func make_impact(v: String, world: PopWorld, gx: int, gy: int,
 # where it is sub-pixel, for a few frames, then frees itself — so the stall lands
 # at level start and not on the player's first cast.
 # Returns the nodes it added, every one of which the timer frees.
+# A warm-up copy stands 90 wu ahead, behind the ground, but what it throws up can
+# clear a low horizon: the Meteor's sparks and stones showed as yellow and flat grey
+# discs over the reincarnation site. Its particles are drawn (so their pipelines
+# compile) with quads far under a pixel.
+static func hush_particles(root: Node) -> void:
+	if root is GPUParticles3D and (root as GPUParticles3D).draw_pass_1 is QuadMesh:
+		var q: QuadMesh = (root as GPUParticles3D).draw_pass_1.duplicate()
+		q.size *= 0.001
+		(root as GPUParticles3D).draw_pass_1 = q
+	# (nothing steps a warm-up copy, so its billboards keep the size set here)
+	if root.get("_items") is Array:
+		for it in root.get("_items"):
+			if it is Dictionary and is_instance_valid(it.get("node")):
+				(it["node"] as Node3D).scale *= 0.01
+	for c in root.get_children():
+		hush_particles(c)
+
+
 static func prewarm(parent: Node3D, world: PopWorld, v: String, at: Vector3) -> Array:
 	var shot: Node3D = make_shot(v)
 	parent.add_child(shot)
 	shot.call("place", at, [at, at, at, at])
 	var imp: Node3D = make_impact(v, world, 0, 0, at)
 	parent.add_child(imp)
+	hush_particles(shot)
+	hush_particles(imp)
 	# Both go with the timer. The impact is driven by nobody (it is not in
 	# Main._blast_fx, whose advance would end it), so left alone it stood
 	# frozen on its first frame — the white-hot flash in its orange halo —
@@ -355,12 +375,19 @@ func _impact_particles(world: PopWorld, gx: int, gy: int) -> void:
 	hm.set_shader_parameter("c_mid", Color(1.0, 0.45, 0.10))
 	hm.set_shader_parameter("seed", 5.0)
 	_item(_billboard(hm, 1.0), hm, 0.36, 2.4, 3.6, 0.5, 0.7, 1.0)
-	# 3. The fireball itself, animated noise fire that swells and thins.
-	var bm := _material("blast_fire", false)
-	bm.set_shader_parameter("intensity", 0.95)
-	bm.set_shader_parameter("c_hot", Color(1.0, 0.88, 0.5))
-	bm.set_shader_parameter("seed", 2.0)
-	_item(_billboard(bm, 1.0), bm, 0.78, 1.3, 2.6, 0.7, 1.7, 2.0)
+	# 3. The fireball itself: a simulated explosion that turns to smoke
+	# (Settings.fire_smoke = "volume"), else animated noise fire that swells and thins.
+	var sim = load("res://render/vfx/SimSmoke.gd")
+	if sim.on:
+		var xm: ShaderMaterial = sim.burst_material(float((gx * 7 + gy * 3) % 31) * 0.7)
+		xm.set_shader_parameter("glow", 1.1)
+		_item(_billboard(xm, 1.0), xm, 1.7, 3.2, 4.8, 0.1, 0.5, 2.0)
+	else:
+		var bm := _material("blast_fire", false)
+		bm.set_shader_parameter("intensity", 0.95)
+		bm.set_shader_parameter("c_hot", Color(1.0, 0.88, 0.5))
+		bm.set_shader_parameter("seed", 2.0)
+		_item(_billboard(bm, 1.0), bm, 0.78, 1.3, 2.6, 0.7, 1.7, 2.0)
 	# 4. The ground: an uneven dust-laden shockwave, a scorch splash and a heat
 	# glow that cools patch by patch (render/blast_ground.gdshader) — no circle.
 	_add_ground(world, gx, gy, 2.6, 1.7, false)
@@ -554,7 +581,9 @@ static func billow_dust(parent: Node3D, amount: int, life: float, col: Color, ri
 	var kit = load("res://render/vfx/FireKit.gd")
 	var pm: ParticleProcessMaterial = kit.smoke_pm(Vector3(0.5, 0.05, 0.5), rise, 70.0, col,
 			Vector3(0.2, 0.0, -0.1))
-	var p: GPUParticles3D = kit.billow(parent, amount, life, pm, size, warm)
+	var sim = load("res://render/vfx/SimSmoke.gd")
+	var p: GPUParticles3D = sim.dust(parent, amount, life, pm, size * 2.2) if sim.on \
+		else kit.billow(parent, amount, life, pm, size, warm)
 	p.one_shot = true
 	p.explosiveness = explosiveness
 	p.emitting = true

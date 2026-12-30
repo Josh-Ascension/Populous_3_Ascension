@@ -37,6 +37,13 @@ const float ASC_HAZE_RATE = 0.14;
 const float ASC_RIM_GAIN = 1.4;
 const float ASC_RIM_POWER = 2.5;
 
+// The haze's share at `fade` cells past the knee (the lit look, HQ_LIT, hands it
+// to FOG instead of mixing it into the colour).
+float asc_haze(float fade) {
+	return asc_horizon.a
+		* (1.0 - exp(-max(fade - ASC_FOCUS_FADE - ASC_HAZE_START, 0.0) * ASC_HAZE_RATE));
+}
+
 // base   - the surface colour (linear), before any light
 // n      - the unit shade normal (world)
 // v      - unit vector from the surface to the camera (world)

@@ -20,7 +20,15 @@
 // Instance COLOR is an sRGB tint; a flower's tint colours only its petals
 // (texels with red >= 0.9), its stem keeps the atlas green.
 shader_type spatial;
+#ifdef HQ_LIT
+render_mode cull_disabled, world_vertex_coords;
+#include "res://render/hq_light.gdshaderinc"
+#ifdef HQ_RAYS
+#include "res://render/sun_rays.gdshaderinc"
+#endif
+#else
 render_mode unshaded, cull_disabled, world_vertex_coords;
+#endif
 
 uniform sampler2D atlas : source_color, filter_linear, repeat_disable;
 uniform float tiles = 4.0;
@@ -144,4 +152,15 @@ void fragment() {
 		c = mix(t.rgb, t.rgb * v_col, step(0.9, t.r));
 	}
 	ALBEDO = c * v_fogmul;
+#ifdef HQ_LIT
+	// OURS (Settings.quality "high"): lit as the flat ground it stands on, so a
+	// tuft takes the same sun and the same shadows as the grass around it.
+	NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+	ROUGHNESS = 1.0;
+	SPECULAR = 0.0;
+#ifdef HQ_RAYS
+	rt_spec = SPECULAR;
+#endif
+	IRRADIANCE = vec4(hq_ambient(vec3(0.0, 1.0, 0.0), HQ_GROUND_TINT), 1.0);
+#endif
 }

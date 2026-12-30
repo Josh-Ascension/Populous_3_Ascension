@@ -25,7 +25,7 @@ CROP="${POP_CLIP_CROP:-1080:720:200:0}"
 SCALE="${POP_CLIP_SCALE:-810:540}"
 SECS="${POP_CLIP_SECS:-7}"
 LOG="$(mktemp "${TMPDIR:-/tmp}/popclip.XXXXXX")"
-GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}"
+GODOT="${GODOT:-$("$(dirname "${BASH_SOURCE[0]}")/godot_bin.sh")}"
 (GODOT="$GODOT" "$PROJ/tools/godot_window.sh" "$LOG" --path "$PROJ" \
 	--resolution "$RES" --position 0,0 -- --resolution "$RES" --no-stats-hud \
 	--shot "$LOG.png" --frames 20 --ticks "${POP_CLIP_TICKS:-$((START + 3000))}" --sim-ticks "${POP_CLIP_TICKS:-$((START + 3000))}" \

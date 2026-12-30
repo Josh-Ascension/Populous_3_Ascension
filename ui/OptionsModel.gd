@@ -321,6 +321,7 @@ func items() -> Array:
 #               then "Gameplay"; the open tab is drawn lit.
 #   master row  "Look : <Ascension|Faithful|Custom>", on every tab but
 #               Gameplay and the Viewer.
+#   quality row "Quality : <Standard|High>", under it on the same tabs.
 #   the list    the open tab's rows - from the registry, never listed here - in
 #               a window LIST_TOP..LIST_BOTTOM that scrolls by whole entries:
 #               items outside it carry vis = false and are neither drawn nor
@@ -344,15 +345,16 @@ const ASC_DEBUG := "Debug"
 const SHOW_DEBUG_TAB := true
 # The Debug tab's rows after the master Look row (which is on every tab), in
 # the Debug menu's own order; DebugMenu.activate_id / item_text_id take these ids.
-const DEBUG_ROW_IDS := ["overview", "hud", "region", "spells", "buildings", "mana",
+const DEBUG_ROW_IDS := ["hud", "region", "spells", "buildings", "mana",
 	"area", "range", "instant", "reconvert", "custom", "level", "res", "stretch", "fullscreen",
 	"curve_caption", "curve", "play", "win"]
 const TAB_Y := 104                    # the tab strip's top
 const MASTER_Y := 136                 # the master row's top
+const QUALITY_Y := 163                # the Quality row's top
 const TAB_PITCH := 108.0              # art pixels between tab centres (the widest label is ~80)
 
 # The list window and its entry heights, in 640x480 design units.
-const LIST_TOP := 172
+const LIST_TOP := 199
 const LIST_BOTTOM := 388
 const ROW_H := 27
 # The scrollbar's track (right of the widest row, which ends near x 560).
@@ -365,6 +367,7 @@ const DESC_TOP := 392
 const DESC_BOTTOM := 436
 const DESC_TEXT_BOTTOM := 452        # lines may run past the panel, stopping above Back
 const MASTER_DESC := "Ascension turns on every improvement, Faithful draws the original. Changing any row makes it Custom."
+const QUALITY_DESC := "High lights the Ascension look with real sunlight and shadows. It needs a fast computer, and the first change to it can pause the game for a few seconds."
 const ASK_EDITION_DESC := "Show the Faithful / Ascension choice each time the game starts. Holding Shift at launch shows it anyway."
 const RULES_DESC := "The rules this campaign plays by. Chosen when a new game starts and fixed until it ends."
 
@@ -494,6 +497,10 @@ func asc_items() -> Array:
 		master["first"] = true            # where the keyboard starts
 		master["desc"] = MASTER_DESC
 		out.append(master)
+		var qual := _ours_item("quality", "Quality")
+		qual["fy"] = _fy(QUALITY_Y)
+		qual["desc"] = QUALITY_DESC
+		out.append(qual)
 	else:
 		out[asc_tab]["first"] = true      # the keyboard starts on the open tab
 	if tab_name == ASC_GAMEPLAY:
@@ -898,6 +905,8 @@ func _ours_value(it: Dictionary) -> int:
 	match String(it["ours"]):
 		"look_master":
 			return LookRows.MASTER_STATES.find(String(settings.look_state()))
+		"quality":
+			return LookRows.QUALITY_NAMES.keys().find(str(settings.quality))
 		"look_key":
 			return maxi(LookRows.choice_index(LookRows.row_for(String(it["key"])),
 				settings.get(String(it["key"]))), 0)
@@ -912,6 +921,8 @@ func _ours_word(it: Dictionary) -> String:
 			return "Yes" if bool(settings.ask_edition) else "No"
 		"look_master":
 			return String(LookRows.MASTER_NAMES[String(settings.look_state())])
+		"quality":
+			return String(LookRows.QUALITY_NAMES[str(settings.quality)])
 		"look_key":
 			return LookRows.choice_name(LookRows.row_for(String(it["key"])),
 				settings.get(String(it["key"])))
@@ -933,6 +944,10 @@ func _ours_activate(it: Dictionary, action: int) -> String:
 			var before: Dictionary = settings.look_values()
 			if settings.choose_look(nxt):
 				_look_done(before)
+		"quality":
+			var was: Dictionary = settings.look_values()
+			if settings.choose_quality("standard" if str(settings.quality) == "high" else "high"):
+				_look_done(was)
 		"look_key":
 			var key := String(it["key"])
 			var row := LookRows.row_for(key)

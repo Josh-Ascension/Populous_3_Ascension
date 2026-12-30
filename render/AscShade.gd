@@ -17,7 +17,7 @@ extends RefCounted
 
 const VfxLights = preload("res://render/VfxLights.gd")
 
-const DEFINES := ["ASC_SHADE", "UNIT_RIM"]
+const DEFINES := ["ASC_SHADE", "UNIT_RIM", "HQ_LIT", "HQ_RAYS"]
 const HEAD := "shader_type spatial;"
 
 # The most a far model is taken toward the horizon colour, and the strength of
@@ -38,6 +38,11 @@ const CAST_MAX := 1.45
 # sun is north-east too. With the key on the models join the other two.
 const SUN_ENGINE := Vector3(0.5774, 0.5774, 0.5774)
 const SUN_ONE := Vector3(0.5774, 0.5774, -0.5774)
+# The High quality look's sun: 40 degrees up and swung from the north-east toward
+# the east. The game opens looking north-east, straight at the other sun, so
+# every wall and tree would show its dark side; from here the light crosses the
+# view. Everything that reads a sun in that look takes this one. OURS, by eye.
+const SUN_HIGH := Vector3(0.6815, 0.6358, -0.3624)
 
 static var _globals_ready := false
 static var _root_of := {}     # variant Shader id -> its root Shader
@@ -57,17 +62,46 @@ static func ensure_globals() -> void:
 			RenderingServer.GLOBAL_VAR_TYPE_VEC4, Vector4(0.6, 0.7, 0.9, HAZE_MAX))
 		RenderingServer.global_shader_parameter_add(&"asc_sky",
 			RenderingServer.GLOBAL_VAR_TYPE_VEC4, Vector4(1.0, 1.0, 1.0, 0.0))
+	if not ProjectSettings.has_setting("shader_globals/asc_murk"):
+		RenderingServer.global_shader_parameter_add(&"asc_murk",
+			RenderingServer.GLOBAL_VAR_TYPE_VEC4, Vector4())
 	_globals_ready = true
 
 
 # The defines the two keys ask for.
-static func defines_for(model_shade: String, unit_rim: String) -> Array:
+# `high` = Settings.quality "high": the lit look (HQ_LIT), which reads the sky
+# globals the Ascension shade declares, so it always brings ASC_SHADE along. `rays`
+# = its sun shadows are traced (render/SunRays.gd).
+static func defines_for(model_shade: String, unit_rim: String, high := false, rays := false) -> Array:
 	var d: Array = []
-	if model_shade == "ascension":
+	if model_shade == "ascension" or high:
 		d.append("ASC_SHADE")
 	if unit_rim == "tribe":
 		d.append("UNIT_RIM")
+	if high:
+		d.append("HQ_LIT")
+		if rays:
+			d.append("HQ_RAYS")
 	return d
+
+
+# The High quality look's sun over sky theme `theme`: warm white, taken toward the
+# horizon's own colour as far as that horizon is a warm one. A blue horizon at
+# noon does not turn the sun blue. OURS, by eye.
+const SUN_WARM := Color(1.0, 0.93, 0.82)
+const SUN_LEVEL := 0.5
+
+
+static func sun_colour(theme: String) -> Color:
+	var c := SUN_WARM.srgb_to_linear()
+	var t := sun_tint(theme)
+	return Color(c.r * t.x, c.g * t.y, c.b * t.z).linear_to_srgb()
+
+
+# What the level's horizon multiplies that warm white by (linear).
+static func sun_tint(theme: String) -> Vector3:
+	var h := cast_of(sky_colours(theme)[0])
+	return Vector3.ONE.lerp(h, SUN_LEVEL * clampf((h.x - 1.0) / (CAST_MAX - 1.0), 0.0, 1.0))
 
 
 static func _supported(root: Shader) -> Array:
@@ -221,6 +255,16 @@ static func cast_of(sky_srgb: Color) -> Vector3:
 	var luma := maxf(0.2126 * l.r + 0.7152 * l.g + 0.0722 * l.b, 0.001)
 	return Vector3(clampf(l.r / luma, CAST_MIN, CAST_MAX),
 		clampf(l.g / luma, CAST_MIN, CAST_MAX), clampf(l.b / luma, CAST_MIN, CAST_MAX))
+
+
+# The scene fog's colour and density for the High quality look, whose surfaces write
+# FOG themselves (hq_light.gdshaderinc hq_fog). Density 0 = none. Returns the value.
+static func push_murk(col: Color, energy: float, density: float) -> Vector4:
+	ensure_globals()
+	var l := col.srgb_to_linear()
+	var v := Vector4(l.r * energy, l.g * energy, l.b * energy, density)
+	RenderingServer.global_shader_parameter_set(&"asc_murk", v)
+	return v
 
 
 # Set the two globals for sky theme `theme`. `brightness` is the backdrop's own

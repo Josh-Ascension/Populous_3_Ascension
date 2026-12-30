@@ -131,6 +131,7 @@ static func prewarm_sacrifice(parent: Node, at: Vector3) -> void:
 	n.call("begin", PackedFloat32Array([0.0]), 1.0)
 	n.call("charge", 0.5, at, at, PackedVector3Array([at + Vector3(1, 0, 0)]))
 	n.call("blast", at, 1.0, 1)
+	hush_particles(n)
 	var tm := parent.get_tree().create_timer(0.7)
 	tm.timeout.connect(func():
 		if is_instance_valid(n):

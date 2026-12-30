@@ -26,6 +26,7 @@ extends Node3D
 # axis, so the area pieces span a 6x6-cell square.
 
 const FireKit = preload("res://render/vfx/FireKit.gd")
+const SimSmoke = preload("res://render/vfx/SimSmoke.gd")
 const BlastVfx = preload("res://render/BlastVfx.gd")
 const GlobeMesh = preload("res://render/GlobeMesh.gd")
 const PopWorld = preload("res://sim/World.gd")
@@ -155,6 +156,8 @@ func _tick_sky_dome(main, delta: float) -> void:
 func clear() -> void:
 	for m in _meteors.values():
 		VfxLights.kill(int(m.get("lid", -1)))
+		if m.has("trail_node") and is_instance_valid(m["trail_node"]):
+			(m["trail_node"] as Node).queue_free()
 		if is_instance_valid(m["node"]):
 			(m["node"] as Node).queue_free()
 	_meteors.clear()
@@ -186,7 +189,10 @@ func _meteor_frame(main, e: Dictionary, a: float) -> void:
 	if m == null:
 		m = _make_meteor(id)
 		_meteors[id] = m
-		m["top"] = wp
+		m["top_e"] = p
+	# Where it came in, asked for again each frame: the world moves with the camera.
+	var te: Vector3 = m["top_e"]
+	m["top"] = main._shot_world_pos(Vector3i(int(te.x) - 256, int(te.y) - 256, int(te.z)))
 	m["dest"] = e["dest"]
 	# OURS: every meteor in the air is a moving light over the ground it
 	# crosses (the field keeps the strongest at the camera, so twenty cost eight).
@@ -200,6 +206,16 @@ func _meteor_frame(main, e: Dictionary, a: float) -> void:
 	var node: Node3D = m["node"]
 	node.position = wp
 	(m["emb"] as GPUParticles3D).position = wp
+	if m.has("trail"):
+		var top: Vector3 = m["top"]
+		var back := (top - wp).normalized() if top.distance_to(wp) > 0.05 else Vector3.UP
+		(m["head"] as ShaderMaterial).set_shader_parameter("time_s", _time)
+		(m["head"] as ShaderMaterial).set_shader_parameter("back", back)
+		var tm: ShaderMaterial = m["trail"]
+		tm.set_shader_parameter("p_head", wp)
+		tm.set_shader_parameter("p_top", top)
+		tm.set_shader_parameter("speed", maxf(1.0, Vector3(p1 - p0).length() / 256.0 / TURN_S))
+		return
 	(m["smk"] as GPUParticles3D).position = wp + Vector3(0, 0.1, 0)
 	# The streak grows out of the sky as the head falls, so it never pokes
 	# above where the meteor started.
@@ -214,6 +230,16 @@ func _meteor_frame(main, e: Dictionary, a: float) -> void:
 func _make_meteor(id: int) -> Dictionary:
 	var node := Node3D.new()
 	add_child(node)
+	if SimSmoke.on:
+		# One quad for the rock in its flames, one for everything it leaves behind.
+		var h := SimSmoke.rock(node, float(id % 13) * 1.7, 1.9)
+		var t := FireKit.material("meteor_trail")
+		t.set_shader_parameter("seed", float(id % 17) * 2.3)
+		var ti := FireKit.billboard(self, t, 1.0)
+		ti.sorting_offset = -1.0
+		return {"node": node, "head": h, "trail": t, "trail_node": ti,
+			"emb": FireKit.particles(self, 26, 0.7, FireKit.ember_pm(0.12, 0.2, 1.1, 180.0, -0.4),
+				0.1, "dot", true, 1.6, VfxKit.SECONDARY)}
 	var cm := BlastVfx._material("blast_fire", false)
 	cm.set_shader_parameter("intensity", 2.2)
 	cm.set_shader_parameter("rise", 2.4)
@@ -250,7 +276,12 @@ func _land(main, w: PopWorld, m: Dictionary) -> void:
 	if is_instance_valid(node):
 		node.queue_free()
 	# The trail emitters stop and live out their particles.
+	if m.has("trail"):
+		(m["trail"] as ShaderMaterial).set_shader_parameter("p_head", at)
+		_impacts.append({"node": m["trail_node"], "age": 0.0, "life": 2.2, "items": [], "trail": m["trail"]})
 	for k in ["emb", "smk"]:
+		if not m.has(k):
+			continue
 		var p: GPUParticles3D = m[k]
 		p.emitting = false
 		_impacts.append({"node": p, "age": 0.0, "life": p.lifetime + 0.1, "items": []})
@@ -285,19 +316,21 @@ func _make_impact(w: PopWorld, at: Vector3, fx: float, fy: float, land: bool,
 	var seedf := fmod(fx * 7.3 + fy * 3.1, 17.0)
 	# 1. The flash: white-hot, gone in a fifth of a second.
 	var fm := BlastVfx._material("blast_fire", false)
-	fm.set_shader_parameter("intensity", 2.4)
+	fm.set_shader_parameter("intensity", 1.3 if SimSmoke.on and land else 2.4)
 	fm.set_shader_parameter("c_mid", Color(1.0, 0.85, 0.5))
 	fm.set_shader_parameter("seed", seedf)
 	items.append(_it(FireKit.billboard(node, fm, 1.0), fm, 0.2, 0.9, 2.4, 0.35, 0.45))
-	# 2. The fireball: a short swell of animated fire.
-	var bm := BlastVfx._material("blast_fire", false)
-	bm.set_shader_parameter("intensity", 1.2)
-	bm.set_shader_parameter("seed", seedf + 2.0)
-	bm.set_shader_parameter("rise", 1.4)
-	items.append(_it(FireKit.billboard(node, bm, 1.0), bm, 0.6, 0.7, 1.5, 0.35, 0.9))
+	# 2. The fireball: a real simulated explosion that turns to smoke and drifts off
+	# (Settings.fire_smoke = "volume"), else a short swell of animated fire.
+	var sim := SimSmoke.on and land
+	if sim:
+		var xm := SimSmoke.burst_material(seedf * 3.7 + fx)
+		items.append(_it(FireKit.billboard(node, xm, 1.0), xm, 2.0, 2.6, 4.2, 0.05, 0.25))
+	else:
+		_old_fireball(node, items, seedf)
 	# 2b. (firestorm_detail) The crown: a low flaring cone of fire on the ground
 	# for ~0.35 s, a mesh with an erosion threshold rather than a sprite.
-	if detail and seat and GlobeMesh.flat:
+	if detail and seat and GlobeMesh.flat and not sim:
 		var cwm := FireKit.material("fire_crown")
 		cwm.set_shader_parameter("seed", seedf + 5.0)
 		items.append(_it(FireKit.crown(node, cwm), cwm, 0.36, 0.7, 1.6, 0.3, 0.3))
@@ -313,14 +346,15 @@ func _make_impact(w: PopWorld, at: Vector3, fx: float, fy: float, land: bool,
 	em.one_shot = true
 	em.explosiveness = 0.6
 	em.position = at + Vector3(0, 0.2, 0)
-	# 5. The smoke puff it knocks up (steam over water).
+	# 5. The smoke puff it knocks up (steam over water); the simulated one has its own.
 	var col := Color(0.24, 0.20, 0.18, 0.7) if land else Color(0.85, 0.86, 0.88, 0.6)
-	var sk := FireKit.billow(node, 5, 2.6,
+	var sk: GPUParticles3D = null if sim else FireKit.billow(node, 5, 2.6,
 			FireKit.smoke_pm(Vector3(0.25, 0.1, 0.25), 0.9, 25.0, col), 1.4,
 			1.0 if land else 0.0, "fire_smoke_soft" if detail else "fire_smoke", VfxKit.ATMOSPHERE)
-	sk.one_shot = true
-	sk.explosiveness = 0.7
-	sk.position = at + Vector3(0, 0.2, 0)
+	if sk != null:
+		sk.one_shot = true
+		sk.explosiveness = 0.7
+		sk.position = at + Vector3(0, 0.2, 0)
 	var life := 2.8
 	# 6. On land: a heat light on the ground and a charred scorch with embers.
 	# With the scar field on (ground_scars) the landing's char and embers live
@@ -343,7 +377,7 @@ func _make_impact(w: PopWorld, at: Vector3, fx: float, fy: float, land: bool,
 			life = 7.0
 		else:
 			life = 2.8
-	for p in [sp, em, sk]:
+	for p in ([sp, em] if sim else [sp, em, sk]):
 		(p as GPUParticles3D).emitting = true
 	node.set_meta("at", at)
 	for it in items:
@@ -352,6 +386,15 @@ func _make_impact(w: PopWorld, at: Vector3, fx: float, fy: float, land: bool,
 	var d := {"node": node, "age": 0.0, "life": life, "items": items}
 	_apply_impact(d)
 	return d
+
+
+static func _old_fireball(node: Node3D, items: Array, seedf: float) -> void:
+	var bm := BlastVfx._material("blast_fire", false)
+	bm.set_shader_parameter("intensity", 1.2)
+	bm.set_shader_parameter("seed", seedf + 2.0)
+	bm.set_shader_parameter("rise", 1.4)
+	items.append({"node": FireKit.billboard(node, bm, 1.0), "mat": bm, "life": 0.6,
+		"s0": 0.7, "s1": 1.5, "l0": 0.35, "l1": 0.9})
 
 
 func _it(node: Node3D, mat: ShaderMaterial, life: float, s0: float, s1: float,
@@ -374,6 +417,8 @@ func _tick_impacts(delta: float) -> void:
 
 func _apply_impact(d: Dictionary) -> void:
 	var age := float(d["age"])
+	if d.has("trail"):
+		(d["trail"] as ShaderMaterial).set_shader_parameter("after", age)
 	var node = d["node"]
 	var at: Vector3 = (node as Node).get_meta("at", Vector3.ZERO) if node is Node3D else Vector3.ZERO
 	for it in d["items"]:
@@ -591,8 +636,15 @@ func prewarm(at: Vector3, w: PopWorld) -> void:
 	var m := _make_meteor(0)
 	(m["node"] as Node3D).position = at
 	for k in ["emb", "smk"]:
-		(m[k] as GPUParticles3D).position = at
+		if m.has(k):
+			(m[k] as GPUParticles3D).position = at
+	if m.has("trail"):
+		(m["trail"] as ShaderMaterial).set_shader_parameter("p_head", at)
+		(m["trail"] as ShaderMaterial).set_shader_parameter("p_top", at + Vector3(0, 0.1, 0))
+		_impacts.append({"node": m["trail_node"], "age": 0.0, "life": 0.5, "items": []})
 	var d := _make_impact(w, at, 0.0, 0.0, false, false)
+	if SimSmoke.on:
+		FireKit.billboard(d["node"], SimSmoke.burst_material(0.0), 0.01).position = at
 	for k in ["fire_glow", "fire_scorch", "fire_haze"]:
 		var q := FireKit.billboard(d["node"], FireKit.material(k), 0.01)
 		q.position = at
@@ -608,4 +660,5 @@ func prewarm(at: Vector3, w: PopWorld) -> void:
 	_impacts.append(d)
 	_impacts.append({"node": m["node"], "age": 0.0, "life": 0.5, "items": []})
 	for k in ["emb", "smk"]:
-		_impacts.append({"node": m[k], "age": 0.0, "life": 0.5, "items": []})
+		if m.has(k):
+			_impacts.append({"node": m[k], "age": 0.0, "life": 0.5, "items": []})

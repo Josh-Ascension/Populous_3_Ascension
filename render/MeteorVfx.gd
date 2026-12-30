@@ -31,12 +31,14 @@ const FireKit = preload("res://render/vfx/FireKit.gd")
 const LavaFlowField = preload("res://render/vfx/LavaFlowField.gd")
 const MeteorStrike = preload("res://sim/MeteorStrike.gd")
 const SummonFx = preload("res://render/SummonFx.gd")
+const SpellTrail = preload("res://render/vfx/SpellTrail.gd")
+const CloudVolume = preload("res://render/CloudVolume.gd")
 
 # OUR look constants (wu: 1 wu = 1 cell).
-const START_FAR := 44.0         # the meteor starts this far beyond the target...
-const START_ACROSS := 22.0      # ...this far to the left of the view...
-const START_HIGH := 7.0         # ...and this high: low over the horizon, so the
-								# whole fall crosses the frame toward the viewer
+const START_FAR := 20.0         # the meteor starts this far beyond the target...
+const START_ACROSS := 15.0      # ...this far to the left of the view...
+const START_HIGH := 9.5        # ...and this high: down out of the top of the
+								# frame, its trail across the sky behind it
 const FALL_EASE := 1.3          # progress^ease: it accelerates in
 const SKY_MAX := 1.0            # the grade's strength at impact
 const SKY_HOLD_S := 2.5         # after impact, the sky holds this long...
@@ -46,7 +48,16 @@ const SMOKE_S := 12.0           # the crater smokes this long (the sim's burn, 1
 const PRI := 125                # draw after the sky grade (120/121)
 const TURN_S := 1.0 / 12.0      # the game turn the lava field steps on
 const LAVA_BOX := 8             # cells either side of the crater the field covers
-const LAVA_TAIL_S := 30.0       # the cooled skin may outlive the smoke this long
+const LAVA_TAIL_S := 200.0      # the cooled skin may outlive the smoke this long
+
+# TRAILS (Settings.spell_trails, OURS): one thick plume of fire and smoke along
+# the rock's whole path (render/vfx/meteor_plume.gdshader), which hangs in the
+# air after the strike, and burning pieces thrown in arcs from the strike.
+const PLUME_LIFE_S := 2.4      # it outlives the strike by this
+const SHARD_N := 14
+const SHARD_LEN := 3.4
+const SHARD_G := 15.0          # wu/s^2 (the earth debris falls at 16)
+const SHARD_S := 1.6           # a piece has burnt out by then
 
 var mode := "meteor"            # "meteor" (the cast's node) | "impact"
 var _world: PopWorld = null
@@ -59,7 +70,9 @@ var _target := Vector3.ZERO
 var _head: Node3D = null
 var _head_mats: Array = []
 var _streak_mat: ShaderMaterial = null
-var _trail_parts: Array = []
+var _old_streak: MeshInstance3D = null
+var _rock_halo: ShaderMaterial = null
+var _trail_parts: Array = []    # [embers, smoke puffs]
 var _sky_mul: ShaderMaterial = null
 var _sky_mix: ShaderMaterial = null
 var _sky_quads: Array = []
@@ -107,7 +120,21 @@ static func prewarm_meteor(parent: Node, world: PopWorld, at: Vector3, cam: Came
 	for m in n.get("_head_mats"):
 		(m as ShaderMaterial).set_shader_parameter("intensity", 0.0)
 	parent.add_child(n)
+	# The thrown pieces' pipeline: a trail draws nothing until it has moved.
+	var wm := SpellTrail.material(Color.BLACK, Color.BLACK, 0.0, 1.0, PRI + 1)
+	var wt := SpellTrail.make(n, wm, 0.05, 1.0, at)
+	if wt != null and n.is_inside_tree():
+		n.create_tween().tween_property(wt, "position", at + Vector3(1, 0, 0), 0.5)
+	# The plume's: a short one behind the warm point's ground, its fire out.
+	n.call("_make_plume", at, at + Vector3(1, 0, 0))
+	var pm = n.get("_plume_mat")
+	if pm != null:
+		(pm as ShaderMaterial).set_shader_parameter("flown", 1.0)
+		(pm as ShaderMaterial).set_shader_parameter("heat", 0.0)
 	n.call("impact")
+	hush_particles(n)
+	if n.get("_impact_node") != null:
+		hush_particles(n.get("_impact_node"))
 	for q in n.get("_sky_quads"):
 		(q as Node3D).visible = true
 	if not parent.is_inside_tree():
@@ -159,6 +186,7 @@ func _build_meteor(world: PopWorld, gx: int, gy: int, cam: Camera3D, fall_s: flo
 	halo.set_shader_parameter("seed", 3.0)
 	halo.set_shader_parameter("rise", 0.0)
 	halo.render_priority = PRI
+	_rock_halo = halo
 	_head_mats.append(halo)
 	_billboard_on(_head, halo, 5.5)
 	var core := _glow_material()
@@ -176,7 +204,7 @@ func _build_meteor(world: PopWorld, gx: int, gy: int, cam: Camera3D, fall_s: flo
 	_streak_mat.set_shader_parameter("width", 1.3)
 	_streak_mat.set_shader_parameter("intensity", 0.9)
 	_streak_mat.render_priority = PRI
-	_billboard_on(_head, _streak_mat, 1.0)
+	_old_streak = _billboard_on(_head, _streak_mat, 1.0)
 	# The trail: embers shed along the path and smoke that hangs in the air
 	# behind it (world-space particles, so moving the head draws the trail).
 	var emb := FireKit.particles(_head, 260, 1.1,
@@ -357,6 +385,121 @@ func _teardown() -> void:
 		if is_instance_valid(q):
 			(q as Node).queue_free()
 	_sky_quads.clear()
+
+
+# --- streaks ------------------------------------------------------------------
+
+var _plume: MeshInstance3D = null
+var _plume_mat: ShaderMaterial = null
+var _shards: Array = []         # [Trail3D, velocity]
+var _shard_mat: ShaderMaterial = null
+
+
+# Where a thrown piece is `t` seconds after the strike.
+static func shard_offset(vel: Vector3, t: float) -> Vector3:
+	return vel * t + Vector3(0.0, -0.5 * SHARD_G * t * t, 0.0)
+
+
+# The trail along `from` -> `to`. None without the cloud noise it is made of:
+# the older streak and puffs then stay.
+func _make_plume(from: Vector3, to: Vector3) -> void:
+	var noise := CloudVolume.textures()
+	if noise.is_empty():
+		return
+	_plume_mat = ShaderMaterial.new()
+	_plume_mat.shader = load("res://render/vfx/meteor_plume.gdshader")
+	_plume_mat.render_priority = PRI
+	_plume_mat.set_shader_parameter("noise_tex", noise[1])
+	_plume_mat.set_shader_parameter("p_start", from)
+	_plume_mat.set_shader_parameter("dir", (to - from).normalized())
+	_plume_mat.set_shader_parameter("span", from.distance_to(to))
+	_plume_mat.set_shader_parameter("fall_s", _fall_s)
+	_plume_mat.set_shader_parameter("ease", FALL_EASE)
+	_plume_mat.set_shader_parameter("life", PLUME_LIFE_S)
+	_plume = MeshInstance3D.new()
+	_plume.mesh = BoxMesh.new()
+	_plume.material_override = _plume_mat
+	_plume.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_plume.top_level = true                # the shader works in world space
+	_plume.custom_aabb = AABB(from, Vector3.ZERO).expand(to).grow(8.0)
+	_plume.ignore_occlusion_culling = true
+	add_child(_plume)
+
+
+# The older streak and smoke puffs, drawn only without the plume.
+func _show_old_trail(on: bool) -> void:
+	if _old_streak != null:
+		_old_streak.visible = on
+	if _rock_halo != null:
+		# Its flames are blown nowhere: beside the plume, a brown smudge.
+		_rock_halo.set_shader_parameter("intensity", 0.4 if on else 0.05)
+	if _trail_parts.size() > 1:
+		(_trail_parts[1] as Node3D).visible = on
+
+
+func _make_shards() -> void:
+	_shard_mat = SpellTrail.material(Color(1.0, 0.55, 0.16), Color(0.6, 0.07, 0.01), 1.5, 1.2, PRI + 1)
+	var r := RandomNumberGenerator.new()   # its own: nothing else's draws move
+	r.seed = _gx * 977 + _gy * 31 + 3
+	for i in SHARD_N:
+		var a := TAU * (float(i) + r.randf_range(-0.3, 0.3)) / float(SHARD_N)
+		var out := r.randf_range(8.0, 15.0)
+		var vel := Vector3(cos(a) * out, r.randf_range(7.0, 15.0), sin(a) * out)
+		var t := SpellTrail.make(self, _shard_mat, r.randf_range(0.05, 0.13),
+				SHARD_LEN * r.randf_range(0.5, 1.0),
+				_target + Vector3(0, 0.3, 0))
+		if t != null:
+			t.width_curve = SpellTrail.ember_curve()
+			_shards.append([t, vel])
+
+
+# Each drawn frame: the plume follows the rock down and hangs there after the
+# strike, and the thrown pieces fly and burn out. Follows the setting live.
+func _advance_trails() -> void:
+	if _warm:
+		return
+	if not SpellTrail.enabled:
+		_drop_trails()
+		return
+	if _plume == null and _impact_at < 0.0:
+		_make_plume(_start, _target)
+	if _plume != null:
+		_show_old_trail(false)
+		var p := minf((age if _impact_at < 0.0 else _impact_at) / _fall_s, 0.985)
+		_plume_mat.set_shader_parameter("flown", _start.distance_to(_target) * pow(p, FALL_EASE))
+		_plume_mat.set_shader_parameter("now", age)
+		_plume_mat.set_shader_parameter("after", maxf(age - _impact_at, 0.0) if _impact_at >= 0.0 else 0.0)
+		_plume.visible = _impact_at < 0.0 or age - _impact_at < PLUME_LIFE_S
+	if _impact_at < 0.0:
+		return
+	var ia := age - _impact_at
+	if _shard_mat == null and ia < 0.5:
+		_make_shards()
+	if ia >= SHARD_S:
+		for s in _shards:
+			(s[0] as Node).queue_free()
+		_shards.clear()
+		return
+	for s in _shards:
+		var t: Trail3D = s[0]
+		var at: Vector3 = _target + Vector3(0, 0.3, 0) + shard_offset(s[1], ia)
+		# A piece stays where it comes down; its light fades with the others.
+		if at.y > _target.y - 0.4:
+			t.position = at
+		t.color = Color(1, 1, 1, 1.0 - smoothstep(SHARD_S * 0.45, SHARD_S, ia))
+
+
+func _drop_trails() -> void:
+	if _plume != null:
+		_plume.queue_free()
+		_plume = null
+		_plume_mat = null
+		_show_old_trail(true)
+	for s in _shards:
+		if is_instance_valid(s[0]):
+			(s[0] as Node).queue_free()
+	_shards.clear()
+	_shard_mat = null
 
 
 func _exit_tree() -> void:
@@ -630,7 +773,15 @@ func _s_lava() -> void:
 	add_child(_lava_root)
 	_lava = LavaFlowField.new(_lava_root, _gx, _gy, LAVA_BOX)
 	_lava.update_turn(_world)
-	_lava.set_frame(1.0, 0.0, _terrain_mat)
+	_lava.set_frame(1.0, _terrain_mat)
+
+
+# The crater's lava in the Standard or High quality look (Main, each frame; live).
+func lava_look(high: bool, rays: bool) -> void:
+	if _lava != null:
+		_lava.set_high(high, rays)
+	if _impact_node != null and is_instance_valid(_impact_node):
+		_impact_node.call("lava_look", high, rays)
 
 
 # Game-clock step; false once the node has freed itself.
@@ -649,7 +800,7 @@ func advance(dt: float) -> bool:
 			while _turn_acc >= TURN_S:
 				_turn_acc -= TURN_S
 				_lava.update_turn(_world)
-			_lava.set_frame(_turn_acc / TURN_S, age, _terrain_mat)
+			_lava.set_frame(_turn_acc / TURN_S, _terrain_mat)
 			# Hold the node while the cooled skin is still drawn.
 			if bool(_lava.any_mem) and age >= total - dt and age < total + LAVA_TAIL_S:
 				total = age + dt + 0.01
@@ -662,6 +813,7 @@ func advance(dt: float) -> bool:
 		GradeDirector.request_hold(get_instance_id())
 		return true
 	age += dt
+	_advance_trails()
 	if _impact_at < 0.0:
 		if GradeDirector.peak_on() and not _warm:
 			var dq := dim_amount(age / _fall_s)

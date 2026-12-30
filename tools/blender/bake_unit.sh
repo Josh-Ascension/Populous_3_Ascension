@@ -6,6 +6,7 @@
 # EXTRA adds the unit's own clips beyond the brave's set, e.g.
 #   EXTRA='--clip slash=@#Charged_Slash!once' tools/blender/bake_unit.sh warrior
 # where @ stands for the unit's retargeted glb.
+# (the warrior's: EXTRA='--clip slash=@#Charged_Slash!once --clip guard=@#Combat_Stance')
 # TAIL is EXTRA's twin that lands after the drowning (the last built-in clip), so adding a clip
 # moves no earlier VAT row, e.g. TAIL='--clip juggle=@#sm_juggle+ground%24' for the spy.
 # The unit's own texture is used as it comes; the tribe mask is the blue cloth the
@@ -18,6 +19,7 @@ BLENDER=${BLENDER:-/Applications/Blender.app/Contents/MacOS/Blender}
 G=$SRC/$UNIT.glb
 # the Mixamo / Meshy-motion clips (and the new pray), NEWCLIPS
 . "$REPO/tools/blender/new_unit_clips.sh"
+. "$REPO/tools/blender/signature_clips.sh"
 # The warrior's shield and sword go on his back and hip for the PRAY (tools/blender/warrior_stow.json,
 # docs/ascension/units.md "The warrior's pray"); STOW=off bakes the earlier hands-up props.
 STOWARG=
@@ -42,6 +44,11 @@ fi
 	$DROWNCLIP \
 	$(printf %s "$TAIL" | sed "s#=@#=$G#g") \
 	$DEATHCLIPS \
+	$(signature_clips "$UNIT" "$G") \
 	--samples 24 --tex 1024 \
 	--out "${OUT:-$REPO/ascension_data/units}" \
 	${PREVIEW:+--preview "$PREVIEW" --preview-size 120}
+# his open book follows the hand of the rows just baked
+[ "$UNIT" != preacher ] || python3 "$REPO/tools/unit_book_anchors.py" "${OUT:-$REPO/ascension_data/units}"
+# the warrior's sword turns in his fist for his lunge
+[ "$UNIT" != warrior ] || python3 "$REPO/tools/regrip_sword.py" "${OUT:-$REPO/ascension_data/units}"

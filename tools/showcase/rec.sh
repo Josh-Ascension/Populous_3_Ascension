@@ -16,7 +16,7 @@ case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 RULES="--rules faithful"; case " $* " in *" --rules "*) RULES="" ;; esac
 LOG="$(mktemp "${TMPDIR:-/tmp}/popshowcase.XXXXXX")"
-GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}"
+GODOT="${GODOT:-$("$(dirname "${BASH_SOURCE[0]}")/../godot_bin.sh")}"
 while pgrep -x godot >/dev/null; do sleep 5; done
 (GODOT="$GODOT" "$PROJ/tools/godot_window.sh" "$LOG" --path "$PROJ" \
 	--resolution 1280x720 --position 0,0 ${ENGINE_ARGS:-} -- --resolution 1280x720 \

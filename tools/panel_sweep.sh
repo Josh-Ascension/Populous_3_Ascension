@@ -9,7 +9,7 @@ OUT="$1"; N="${2:-60}"; SEED="${3:-7}"
 RES="${POP_SHOT_RES:-800x600}"
 case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}"
+GODOT="${GODOT:-$("$(dirname "${BASH_SOURCE[0]}")/godot_bin.sh")}"
 LOG="$(mktemp "${TMPDIR:-/tmp}/popsweep.XXXXXX")"
 GODOT="$GODOT" "$(dirname "${BASH_SOURCE[0]}")/godot_window.sh" "$LOG" \
 	--path "$PROJ" --resolution "$RES" --position 0,0 \

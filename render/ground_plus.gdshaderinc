@@ -160,6 +160,9 @@ vec3 gp_apron(vec3 c, vec2 ct, vec2 g, vec2 dgx, vec2 dgy, float rock) {
 // The shade, last on the land (it darkens whatever lies there).
 vec3 gp_occlude(vec3 c, vec2 ct) {
 	float o = ct.r * ct.r * (3.0 - 2.0 * ct.r);
+#ifdef TERRAIN_HQ
+	o *= 0.4;            // the real shadows and the occlusion pass do most of it
+#endif
 	return c * (1.0 - gp_contact_occ * o);
 }
 #endif
@@ -229,6 +232,18 @@ vec3 gp_haze(vec3 c, float depth) {
 #endif
 
 
+#ifdef TERRAIN_HQ
+// The lit ground takes the detail normal as a NORMAL (terrain.gdshader's end), so
+// under TERRAIN_HQ these functions hand its lean back in one more argument.
+uniform float gp_hq_bump = 0.9;
+#define GP_DN_OUT , inout vec2 gp_hq_dn
+#define GP_DN , gp_hq_dn
+#else
+#define GP_DN_OUT
+#define GP_DN
+#endif
+
+
 #ifdef TERRAIN_GROUND_DETAIL
 // MATERIAL DETAIL LAYERS. Four tileable layers (grass, soil, sand, snow), each
 // RGBA = (luminance about mid-grey, height, normal x, normal y), carrying NO
@@ -246,7 +261,7 @@ uniform float gp_detail_fine = 0.75;    // repeats per cell, fine scale
 uniform float gp_detail_coarse = 0.171875;  // 22 / 128: whole repeats on the torus
 
 vec3 gp_detail_apply(vec3 c, vec2 g, vec2 dgx, vec2 dgy, float fw, float rock,
-		float bare) {
+		float bare GP_DN_OUT) {
 	// fw is the pixel's footprint in cells: fine scale gone by ~0.05 (a texel
 	// of it is 1/192 cell), coarse by ~0.2.
 	float f1 = 1.0 - smoothstep(0.012, 0.05, fw);
@@ -306,6 +321,10 @@ vec3 gp_detail_apply(vec3 c, vec2 g, vec2 dgx, vec2 dgy, float fw, float rock,
 	// the theme's soil and grass - level 3's pale sand - with dark green.)
 	// Luminance about 1, and a shade from the detail normal under the sun's
 	// ground direction (texture x -> +X, texture y -> +Z).
+#ifdef TERRAIN_HQ
+	gp_hq_dn = d.ba * (2.0 * gp_hq_bump * soilw);
+	return c * (1.0 + d.r * 2.0 * gp_detail_k * soilw);
+#endif
 	float lum = d.r * 2.0 * gp_detail_k
 		+ (d.b * gp_sun.x + d.a * gp_sun.z) * 2.0 * gp_detail_bump;
 	return c * (1.0 + lum * soilw);
@@ -319,7 +338,7 @@ vec3 gp_detail_apply(vec3 c, vec2 g, vec2 dgx, vec2 dgy, float fw, float rock,
 // paths, disturbed earth, hollows and scars lie on top of all of this).
 // `ct` hands the contact field's one tap on to gp_land_post.
 vec3 gp_land(vec3 c, vec2 g, vec2 dgx, vec2 dgy, vec3 n, float fw, float rock,
-		out vec2 ct) {
+		out vec2 ct GP_DN_OUT) {
 	ct = vec2(0.0);
 	float soilw = 1.0 - rock;
 #ifdef TERRAIN_GP_EDGES
@@ -335,9 +354,9 @@ vec3 gp_land(vec3 c, vec2 g, vec2 dgx, vec2 dgy, vec3 n, float fw, float rock,
 	bare = smoothstep(0.30, 0.62, ct.g);
 #endif
 #ifdef TERRAIN_GROUND_DETAIL
-	c = gp_detail_apply(c, g, dgx, dgy, fw, rock, bare);
+	c = gp_detail_apply(c, g, dgx, dgy, fw, rock, bare GP_DN);
 #endif
-#ifdef TERRAIN_GROUND_LIGHT
+#if defined(TERRAIN_GROUND_LIGHT) && !defined(TERRAIN_HQ)
 	c = gp_light(c, n);
 #endif
 	return c;
@@ -356,7 +375,7 @@ vec3 gp_surface(vec3 c, vec2 g, float depth) {
 #ifdef TERRAIN_GP_CLOUD
 	c *= gp_cloud(g);
 #endif
-#ifdef TERRAIN_GROUND_LIGHT
+#if defined(TERRAIN_GROUND_LIGHT) && !defined(TERRAIN_HQ)
 	c = gp_haze(c, depth);
 #endif
 	return c;

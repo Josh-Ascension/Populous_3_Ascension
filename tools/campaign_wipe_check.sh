@@ -11,7 +11,7 @@
 #      campaign, levels 1..12, where the level-19 ally rule does not apply)
 set -u
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}"
+GODOT="${GODOT:-$("$(dirname "${BASH_SOURCE[0]}")/godot_bin.sh")}"
 OUT="${WC_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/wipecheck.XXXXXX")}"; mkdir -p "$OUT"
 JOBS="${WC_JOBS:-2}"
 LEVELS=("$@"); [ ${#LEVELS[@]} -eq 0 ] && LEVELS=($(seq 1 25))

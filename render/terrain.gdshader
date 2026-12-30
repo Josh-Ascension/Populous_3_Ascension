@@ -64,6 +64,11 @@ shader_type spatial;
 //                          part, so unshadowed ground is today's pixel. The
 //                          terrain itself never casts (Main._apply_shadows),
 //                          so slopes do not shadow valleys.
+//   TERRAIN_HQ             (OURS, Settings.quality "high", in the place of
+//                          TERRAIN_UNLIT) the ground lit for real: the colour
+//                          with every baked shade taken out of it goes to
+//                          ALBEDO, and Godot's sun, its shadows and the sky
+//                          light it (render/hq_light.gdshaderinc).
 //   TERRAIN_SHADOW_PASS    (OURS) this file again as a next_pass: the same vertex
 //                          stage, and a fragment that only MULTIPLIES what is
 //                          already drawn by the sun's cast shadow. The big ground
@@ -76,6 +81,15 @@ render_mode cull_back, ambient_light_disabled, specular_disabled;
 uniform float shadow_strength : hint_range(0.0, 1.0) = 0.6;
 #elif defined(TERRAIN_UNLIT)
 render_mode cull_back, unshaded;
+#elif defined(TERRAIN_HQ)
+render_mode cull_back;
+#include "res://render/hq_light.gdshaderinc"
+// The sun's tint (linear, luma-free) taken back out of the ground's colour, all but
+// HQ_GROUND_TINT of it. Main._apply_sun_colour.
+uniform vec3 hq_sun_tint = vec3(1.0);
+#ifdef HQ_RAYS
+#include "res://render/sun_rays.gdshaderinc"
+#endif
 #else
 render_mode cull_back, specular_schlick_ggx;
 #endif
@@ -1510,6 +1524,10 @@ void fragment() {
 	// the smooth normal, still as a bigf0 column; object shadows kept.
 	cell_light = gp_light_column(cell_light, normalize(v_lnormal));
 #endif
+#ifdef TERRAIN_HQ
+	// The flat column but for the lit slopes' hue: no baked building shadow.
+	cell_light = hq_column(normalize(v_lnormal));
+#endif
 	// UV is in cell units; scaling it sets how many tiles land per cell.
 	vec2 guv = UV * tiles_per_cell;
 	vec2 tuv = guv;
@@ -1653,12 +1671,15 @@ void fragment() {
 		}
 		land = mix(land, rock, cliff);
 	}
+#ifdef TERRAIN_HQ
+	vec2 gp_hq_dn = vec2(0.0);
+#endif
 #ifdef TERRAIN_GROUND_PLUS
 	// THE SECOND GROUND PASS (OURS; ground_plus.gdshaderinc), under the older
 	// one: edges, macro variation, aprons, detail layers, the models' light.
 	vec2 gp_ct;
 	land = gp_land(land, UV, dFdx(UV), dFdy(UV), normalize(v_lnormal),
-		length(fwidth(UV)), cliff, gp_ct);
+		length(fwidth(UV)), cliff, gp_ct GP_DN);
 #endif
 #ifdef TERRAIN_GROUND_FX
 	// THE GROUND LOOK (OURS; ground_fx.gdshaderinc): hollows, moist hollows,
@@ -2042,7 +2063,28 @@ void fragment() {
 	// VERTEX is the view-space position here, so -z is the view depth in cells.
 	surface = gp_surface(surface, UV, -VERTEX.z);
 #endif
-#if defined(TERRAIN_UNLIT) && defined(TERRAIN_SHADOWS)
+#if defined(TERRAIN_HQ)
+	{
+		// Slopes lean a little further than they do, so terraces and banks read
+		// from the play views as the baked shade made them read.
+		vec3 hn = normalize(normalize(v_lnormal) * vec3(HQ_RELIEF, 1.0, HQ_RELIEF));
+#ifdef TERRAIN_GROUND_DETAIL
+		hn = normalize(hn + vec3(gp_hq_dn.x, 0.0, gp_hq_dn.y) * land_mask);
+#endif
+		hn = normalize(mix(vec3(0.0, 1.0, 0.0), hn, land_mask));
+		ALBEDO = surface / mix(hq_sun_tint, vec3(1.0), HQ_GROUND_TINT);
+		NORMAL = normalize((VIEW_MATRIX * vec4(hn, 0.0)).xyz);
+		ROUGHNESS = 0.95;
+		SPECULAR = 0.15 * land_mask;
+#ifdef HQ_RAYS
+		rt_spec = SPECULAR;
+#endif
+		IRRADIANCE = vec4(hq_ambient(hn, HQ_GROUND_TINT), 1.0);
+#ifdef TERRAIN_GROUND_LIGHT
+		FOG = hq_fog(gp_light_haze * asc_haze(-VERTEX.z - 12.4) * HQ_HAZE, length(VERTEX));
+#endif
+	}
+#elif defined(TERRAIN_UNLIT) && defined(TERRAIN_SHADOWS)
 	// The unlit colour goes out on EMISSION; ALBEDO is what light() scales
 	// down in shadow (final = ALBEDO * DIFFUSE_LIGHT + EMISSION, and
 	// DIFFUSE_LIGHT is only ever <= 0 here).

@@ -8,12 +8,13 @@ extends RefCounted
 # the fire half (> 128). This reads the byte and altitudes ONCE PER GAME TURN
 # and writes neither. The terrain's own cliff0 burn colouring is left alone and
 # this sits ON TOP of it:
-#   * heat_tex + alt_tex -> quake_burn.gdshader, one fixed grid mesh: an additive
-#     ember glow with bright veins over exactly the burning cells;
-#   * a MultiMesh of 3D fires (SimFire.gd, the building-fire look), a fixed pool,
-#     TONGUES_PER_CELL per burning cell, sized by the cell's heat, rewritten once
-#     a turn (and re-seated when the camera frame moves). No node per cell.
-# Flames and glow therefore appear and die exactly where and when the sim burns.
+#   * heat_tex + alt_tex -> quake_burn.gdshader, one fixed grid mesh: dark torn
+#     rock over the burning cells, embers in its cracks, and the scorch it leaves
+#     (OURS: gone MEM_TURNS after the sim's fire there);
+#   * a MultiMesh of 3D fires (SimFire.gd, the building-fire look), a fixed pool:
+#     low, uneven flames on FLAME_SHARE of the burning cells, sized by the cell's
+#     heat, rewritten once a turn (and re-seated when the camera frame moves).
+# Flames and embers therefore appear and die exactly where and when the sim burns.
 
 const GlobeMesh = preload("res://render/GlobeMesh.gd")
 const PopWorld = preload("res://sim/World.gd")
@@ -25,7 +26,8 @@ const BURN_FULL := 196            # the strip's first byte: a full-size flame
 const BOX := 14                   # region half-size, cells
 const SUB := 2
 const POOL := 128                 # flame instances
-const TONGUES_PER_CELL := 1
+const FLAME_SHARE := 0.3          # OURS: burning cells that carry a flame
+const MEM_TURNS := 60.0
 const LIFT := 0.05
 
 var cx := 0
@@ -42,8 +44,8 @@ var heat_tex: ImageTexture = null
 var alt_tex: ImageTexture = null
 var _hb := PackedByteArray()
 var _alt := PackedFloat32Array()
+var _mem := PackedFloat32Array()   # 1 while a corner burns, then down
 var _tongues: Array = []           # [fx, fy, seed, heat, size]
-var _origin := Vector2(INF, INF)
 var _world: PopWorld = null
 var prewarm := false
 
@@ -60,11 +62,14 @@ func _init(parent: Node3D, fx: int, fy: int, at := Vector3.INF) -> void:
 	cy = fy
 	prewarm = at != Vector3.INF
 	heat.resize(n * n)
+	_mem.resize(n * n)
 	_hb.resize(n * n * 4)
 	_alt.resize(n * n)
 	for k in range(n * n):
 		_hb[4 * k + 3] = 255
 	mat = FireKit.material("quake_burn")
+	mat.render_priority = -1             # under the rift's own patch
+	mat.set_shader_parameter("rock_tex", FireKit.surface("dark_rock"))
 	mat.set_shader_parameter("n_cells", float(n))
 	mat.set_shader_parameter("lift", LIFT)
 	if prewarm:
@@ -141,6 +146,7 @@ func update_turn(w: PopWorld) -> int:
 	var B: PackedByteArray = w.burn
 	var A: PackedInt32Array = w.alt
 	hot_cells = 0
+	var scorched := false
 	_tongues.clear()
 	for j in range(n):
 		var r := PopWorld.wrapc(cy - BOX + j) * PopWorld.SIZE
@@ -151,21 +157,23 @@ func update_turn(w: PopWorld) -> int:
 			heat[k] = h
 			_alt[k] = float(A[r + c]) * hs
 			_hb[4 * k] = int(round(h * 255.0))
+			_mem[k] = 1.0 if h > 0.0 else maxf(0.0, _mem[k] - 1.0 / MEM_TURNS)
+			_hb[4 * k + 1] = int(round(_mem[k] * 255.0))
+			scorched = scorched or _mem[k] > 0.0
 			if h > 0.0:
 				hot_cells += 1
 				if _tongues.size() < POOL:
 					var fx := float(cx - BOX + i)
 					var fy := float(cy - BOX + j)
-					for t in range(TONGUES_PER_CELL):
-						var s := fposmod(sin(float(c * 73 + (r / PopWorld.SIZE) * 151 + t * 31)) * 43758.5, 1.0)
+					var s := fposmod(sin(float(c * 73 + (r / PopWorld.SIZE) * 151)) * 43758.5, 1.0)
+					if fposmod(s * 37.3, 1.0) < FLAME_SHARE:
 						var s2 := fposmod(s * 91.7, 1.0)
-						_tongues.append([fx + 0.2 + 0.6 * s, fy + 0.2 + 0.6 * s2, s * 100.0, h, 0.75 + 0.5 * s2])
+						_tongues.append([fx + 0.2 + 0.6 * s, fy + 0.2 + 0.6 * s2, s * 100.0, h, 0.4 + 0.6 * s2])
 	_upload()
 	if mi != null:
-		mi.visible = hot_cells > 0
+		mi.visible = scorched
 		mmi.visible = hot_cells > 0
-		if mi.mesh == null or (GlobeMesh.origin - _origin).length() > 24.0:
-			_origin = GlobeMesh.origin
+		if mi.mesh == null:
 			mi.mesh = _build_mesh()
 	seat()
 	return hot_cells
@@ -175,6 +183,8 @@ func update_turn(w: PopWorld) -> int:
 func seat() -> void:
 	if prewarm or mm == null or _world == null:
 		return
+	# The rock's mesh is about its own middle: the drawn world is rebased every frame.
+	mi.position = FireKit.flat_raw_cell(float(cx), float(cy), 0.0)
 	var cnt := mini(_tongues.size(), POOL)
 	mm.visible_instance_count = cnt
 	for q in range(cnt):
@@ -197,8 +207,13 @@ func set_frame(terrain_mat: Material, glow := 1.0, fade := 1.0) -> void:
 	fire_mat.set_shader_parameter("time_s", fmod(Time.get_ticks_msec() * 0.001, 600.0))
 	fire_mat.set_shader_parameter("intensity", fade)
 	mat.set_shader_parameter("glow", glow)
-	mat.set_shader_parameter("fade", fade)
+	mat.set_shader_parameter("fade_out", fade)
 	seat()
+
+
+# The High quality look's lit rock (live).
+func set_high(on: bool, traced: bool) -> void:
+	mat.shader = FireKit.lit_shader("quake_burn", traced) if on else FireKit.shader("quake_burn")
 
 
 func _build_mesh() -> ArrayMesh:
@@ -210,7 +225,7 @@ func _build_mesh() -> ArrayMesh:
 		for i in range(g):
 			var fx := float(i) / float(SUB)
 			var fy := float(j) / float(SUB)
-			verts.append(FireKit.flat_raw_cell(float(cx - BOX) + fx, float(cy - BOX) + fy, 0.0))
+			verts.append(Vector3(fx - float(BOX), 0.0, float(BOX) - fy))
 			uvs.append(Vector2(fx, fy))
 	for j in range(g - 1):
 		for i in range(g - 1):

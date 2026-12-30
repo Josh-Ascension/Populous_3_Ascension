@@ -28,6 +28,7 @@ func run(t) -> void:
 	_node(t)
 	_cord(t)
 	_sparkle(t)
+	_marker(t)
 	_disturb(t)
 	_main_hooks(t)
 
@@ -145,7 +146,7 @@ func _node(t) -> void:
 	t.eq(Vector2(st[7].x, st[7].y), Vector2(-2, 2), "the stone's break is drawn at its cell")
 	t.eq(st[7].w, 1.0, "...live")
 	t.eq(n._bursts.size(), 2, "one set of emitters a stone")
-	t.eq((n._bursts[0]["nodes"] as Array).size(), 3, "...clods, crumbling soil, dust")
+	t.eq((n._bursts[0]["nodes"] as Array).size(), 4, "...clods, crumbling soil, dust, and the sparks")
 	n.frame(RiteVfx.RISE_S + 0.01)
 	var crumble: GPUParticles3D = n._bursts[0]["nodes"][1]
 	t.check(not crumble.emitting, "the soil stops crumbling when the rise ends (16 turns)")
@@ -236,7 +237,7 @@ func _sparkle(t) -> void:
 	t.check(not ("rite_rope" in Settings.look_keys()), "...it is not a look key: rite_vfx is the look, and gates it")
 	t.check(LookRows.row_for("rite_rope").is_empty(), "rite_rope has no Options row (A/B only)")
 	t.check("sparkle" in Settings.SPELL_SHOT_VFX_CHOICES, "sparkle is also a spell_shot_vfx choice")
-	t.eq(s.get("spell_shot_vfx"), "motes", "...but not the spell shot's default")
+	t.eq(s.get("spell_shot_vfx"), "plume", "...but not the spell shot's default")
 	t.check(SpellShotVfx.uses_rope(SpellShotVfx.SPARKLE), "the sparkle chain takes the shot from the sprites")
 	for f in [SpellShotVfx.SPARKLE_SHADER, SpellShotVfx.THREAD_SHADER]:
 		t.check(FileAccess.file_exists(f), "%s exists" % f.get_file())
@@ -297,6 +298,30 @@ func _sparkle(t) -> void:
 	m.prewarm(SpellShotVfx.SPARKLE, Vector3(0, -50, 0), Vector3.RIGHT)
 	t.check(m.live_count() > 0, "prewarm builds a sparkle chain")
 	m.free()
+
+
+# The light at each rising stone: the sparks by default, the glow by --gfx.
+func _marker(t) -> void:
+	var s = Settings.new()
+	t.eq(s.get("rite_marker"), "sparks", "rite_marker: the sparks are the default")
+	t.eq(Settings.RITE_MARKER_CHOICES, RiteVfx.MARKERS, "...its choices, in the shader's order")
+	t.check(FileAccess.get_file_as_string("res://Settings.gd").contains(
+		'"rite_marker": rite_marker = v if v in RITE_MARKER_CHOICES else "sparks"'),
+		"--gfx rite_marker reaches it, and a bad value falls back to sparks")
+	t.check(not ("rite_marker" in Settings.look_keys()), "...not a look key: rite_vfx gates it")
+	t.check(LookRows.row_for("rite_marker").is_empty(), "rite_marker has no Options row (A/B only)")
+	t.check(FileAccess.get_file_as_string("res://Main.gd").contains(
+		'n.set("marker", String(settings.rite_marker))'), "Main hands it to the node")
+	var w = PopWorld.new()
+	for k in range(RiteVfx.MARKERS.size()):
+		var n: Node3D = RiteVfx.new()
+		n.marker = RiteVfx.MARKERS[k]
+		n.setup(w, {"cx": 40, "cy": 40}, RiteVfx.ASCENSION)
+		n.stone_landed(7, 38, 42, false)
+		n.frame(0.01)
+		t.eq(n._gmat.get_shader_parameter("marker"), float(k), "the shader is told (%s)" % RiteVfx.MARKERS[k])
+		t.eq((n._bursts[0]["nodes"] as Array).size(), 3 if k == 0 else 4, "...one more emitter than the glow has")
+		n.free()
 
 
 func _disturb(t) -> void:

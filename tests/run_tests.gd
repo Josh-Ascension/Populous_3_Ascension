@@ -571,6 +571,7 @@ func _init() -> void:
 	_run("test_unit_model_carried_wood")
 	_run("test_unit_model_ghosts")
 	_run("test_unit_model_hand_flames")
+	_run("test_unit_signature_moves")
 	_run("test_warrior_pray_props")
 	_run("test_worn_paths_ramp_and_tone")
 	_run("test_ground_look_decoupled")
@@ -658,6 +659,7 @@ func _init() -> void:
 	_run("test_ai_spell_attack")
 	_run("test_tornado")
 	_run("test_hurricane")
+	_run("test_spell_trails")
 	_run("test_blizzard")
 	_run("test_user_dir_move")
 	_run("test_custom_spell_plumbing")
@@ -923,6 +925,7 @@ func _init() -> void:
 	_run("test_building_fire")
 	_run("test_oracle_flame_course")
 	_run("test_building_debris")
+	_run("test_building_collapse")
 	_run("test_wounded_overlay")
 	_run("test_guard_tower_occupant")
 	_run("test_tower_coverage")
@@ -954,6 +957,7 @@ func _init() -> void:
 	_run("test_level_start_wp11")
 	_run("test_lava")
 	_run("test_ground_shadows")
+	_run("test_high_quality")
 	_run("test_dead_shaman")
 	_run("test_lightning_tower")
 	_run("test_victory_fixes")
@@ -1068,6 +1072,7 @@ func _init() -> void:
 	_run("test_oracle_mv_terrain_walk")
 	_run("test_oracle_mv_slide")
 	_run("test_mover_pass_play")
+	_run("test_slide_knocked")
 	_run("test_oracle_fetch_eject")
 	_run("test_oracle_mv_waypoint")
 	_run("test_oracle_mv_waypoint_board")
@@ -8487,7 +8492,7 @@ func test_debug_menu() -> void:
 	dm._fill_levels()
 	dm._build_items()
 	var ids: Array = dm._items.map(func(it): return String(it["id"]))
-	eq(ids, ["title", "look", "overview", "hud", "region", "spells", "buildings", "mana", "area", "range", "instant", "reconvert", "custom",
+	eq(ids, ["title", "look", "hud", "region", "spells", "buildings", "mana", "area", "range", "instant", "reconvert", "custom",
 		"level", "res", "stretch", "fullscreen", "curve_caption", "curve", "play", "win", "back"], "every old control has an item, in order")
 	check(not DM.selectable(dm._item("title")) and not DM.selectable(dm._item("curve_caption")),
 		"the title and the slider's caption are labels: the keyboard skips them")
@@ -8497,9 +8502,9 @@ func test_debug_menu() -> void:
 	dm._step_selection(1)
 	eq(String(dm._items[dm._selected]["id"]), "look", "Down wraps to the first setting again")
 	dm._step_selection(1)
-	eq(String(dm._items[dm._selected]["id"]), "overview", "Down moves one setting")
+	eq(String(dm._items[dm._selected]["id"]), "hud", "Down moves one setting")
 	dm._step_selection(1)
-	eq(String(dm._items[dm._selected]["id"]), "hud", "...and another")
+	eq(String(dm._items[dm._selected]["id"]), "region", "...and another")
 
 	# --- toggles: the value line and the SAME signals the old checkboxes sent ---
 	var got := []
@@ -18370,6 +18375,11 @@ func test_building_footprints() -> void:
 # tests/trainer_placeholder_tests.gd (docs/engine/decodes/trainer_placeholder.md).
 func test_trainer_placeholder() -> void:
 	preload("res://tests/trainer_placeholder_tests.gd").new().run(self)
+
+
+# THE SPELL STREAKS (Trail3D, ours) — bodies in tests/spell_trail_tests.gd.
+func test_spell_trails() -> void:
+	preload("res://tests/spell_trail_tests.gd").new().run(self)
 
 
 # HURRICANE, an Ascension spell of ours — bodies in tests/hurricane_tests.gd.
@@ -43188,7 +43198,7 @@ func test_vfx_fixes_1() -> void:
 	check(sac.contains("_refract_it[\"mat\"] as ShaderMaterial).set_shader_parameter(\"prog\""),
 		"Sacrifice.advance drives the refraction ring's prog")
 	var vol := FileAccess.get_file_as_string("res://render/vfx/VolcanoVfx.gd")
-	check(vol.contains("VfxLights.peak(int(vol[\"lid\"]), 0.2 + 1.0 * heat)"),
+	check(vol.contains("VfxLights.peak(int(vol[\"lid\"]), 0.2 + (0.6 if vol.has(\"field\") else 1.0) * heat)"),
 		"volcano crater light is a glow (peak <= 1.2), not a wash")
 
 
@@ -53739,6 +53749,58 @@ func test_mover_pass_play() -> void:
 	eq(int(c["flags"]) & 4, 0, "...and the think's foot clears it")
 
 
+# A person KNOCKED (Tornado.launch: a Volcano's fireball, a Blast) or picked up
+# by a tornado WHILE he slides down bad ground: one thrown bit, one physics
+# (0x4d32d6). The flight owns him from there, so he moves once a turn, and the
+# slide never reads him again once the flight has handed his point back.
+func test_slide_knocked() -> void:
+	print("\n[a sliding person is knocked: one mover, and he gets up]")
+	const TornadoS := preload("res://sim/Tornado.gd")
+	const PhysS := preload("res://sim/EnginePhysics.gd")
+	var m = _cgt_rig()
+	var u := _cgt_person(m, 2, 0, 22, 22)
+	_cgt_turns(m, 1)
+	for y in range(21, 24):
+		m.world.set_alt(23, y, 1000)
+	m.people.notify(1, 22, 22, 1)
+	_cgt_turns(m, 1)
+	check(bool(u.get("mv_slide", false)), "the raised land has him sliding")
+	var tor = TornadoS.new()
+	tor.world = m.world
+	tor.people = m.people
+	u["vx"] = int(u["vx"]) + 60
+	u["vz"] = int(u["vz"]) + 0x6e
+	tor.launch(u, 1)
+	check(not u.has("mv_slide") and bool(u["thrown"]), "the knock takes him from the slide")
+	check(tor.victims.has(u), "...and the flight has him")
+	var twice := 0
+	var settled := false
+	for _t in range(200):
+		var want := u.duplicate(true)
+		PhysS.thrown_turn(m.world, want, tor.walk_speed(2))
+		_cgt_turns(m, 1)
+		tor.turn()
+		if int(u["px"]) != int(want["px"]) or int(u["py"]) != int(want["py"]):
+			twice += 1
+		if not bool(u.get("thrown", false)):
+			settled = true
+			break
+	eq(twice, 0, "...he moves one physics step a turn, not two")
+	check(settled, "...the flight ends")
+	for k in ["px", "py", "pz"]:           # Main's settle hands him back to the cells
+		u.erase(k)
+	_cgt_turns(m, 5)
+	check(not bool(u.get("mv_slide", false)) and not bool(u.get("thrown", false)),
+		"...and nothing moves him afterwards")
+	# A tornado picks up a sliding person: the same hand-over.
+	var v := _cgt_person(m, 2, 0, 30, 30)
+	m.people.mover_pass.claim(v)
+	check(bool(v.get("mv_slide", false)), "a second brave slides")
+	tor._person_case({"id": 1, "owner": 1}, v)
+	eq(int(v["state"]), TornadoS.STATE_WHIRLWIND, "...the funnel takes him")
+	check(not v.has("mv_slide"), "...from the slide")
+
+
 # The person think's prologue pair on steep ground (tools/oracle_cases.py
 # case_mv_slide): FUN_004e9050 sets the slide bit for a pulse-bit person off
 # mask A, FUN_004e6d00's 0x80000 branch slides him from rest, FUN_004e9160
@@ -59259,6 +59321,10 @@ func test_lightning_tower() -> void:
 func test_ground_shadows() -> void:
 	preload("res://tests/ground_shadows_tests.gd").new().run(self)
 
+# The High quality look (lit) — bodies in tests/high_quality_tests.gd.
+func test_high_quality() -> void:
+	preload("res://tests/high_quality_tests.gd").new().run(self)
+
 # Lava crust — bodies in tests/lava_tests.gd.
 func test_lava() -> void:
 	preload("res://tests/lava_tests.gd").new().run(self)
@@ -62410,6 +62476,11 @@ func test_d2e_queue() -> void:
 # tests/cloud_style_tests.gd.
 func test_cloud_style() -> void:
 	preload("res://tests/cloud_style_tests.gd").new().run(self)
+
+
+# A Meshy building falling down - tests/building_collapse_tests.gd.
+func test_building_collapse() -> void:
+	preload("res://tests/building_collapse_tests.gd").new().run(self)
 
 
 # The Ascension 60 fps drawn-frame cap and smooth flyby - tests/draw_cap_tests.gd.
@@ -66218,7 +66289,8 @@ func test_ascension_row_isolation() -> void:
 						pa._rebuild()
 						var want_key := String(LR.rows_in(tab)[ri]["key"])
 						if scrolled:
-							pa.options.scroll_set(OM.max_scroll(pa.options._list_h))
+							# to this row, so a long tab's middle rows are covered too
+							pa.options.scroll_set(OM.scroll_to_show(pa.options._list_h, 0, ri))
 							pa._rebuild_keep()
 						var idx := -1
 						for i in range(pa._items.size()):
@@ -68716,10 +68788,10 @@ func test_volcano_flow_vfx() -> void:
 		var checked_dirs := 0
 		var freed_at := -1
 		var mi_seen: MeshInstance3D = null
-		for t in range(620):
+		for t in range(LF.SKIN_HOLD + 255 * LF.SKIN_WEAR + 620):
 			sp.turn(w)
 			(fake.get("turn_clock")).game_turns += 1
-			if not drive:
+			if not drive or freed_at > 0:
 				continue
 			vo.call("update", 1.0 / 12.0, fake)
 			var vols: Dictionary = vo.get("_vols")
@@ -68791,6 +68863,37 @@ func test_volcano_flow_vfx() -> void:
 	for vol in (vo2.get("_vols") as Dictionary).values():
 		nodes.append(vol["node"])
 	check(not nodes.is_empty(), "mid-flow the look has a volcano node")
+	# The surface: it only ever slides on (a tile that jumped back would show), the
+	# melt gathers where the lava drains, and High quality swaps the lit shader in.
+	var fl = (vo2.get("_vols") as Dictionary).values()[0]["field"]
+	var chan_lo := 1.0
+	var chan_hi := 0.0
+	var slid := 0.0
+	var on := true
+	for k in range(int(fl.n) * int(fl.n)):
+		on = on and fl._run[4 * k + 3] >= fl._run[4 * k + 2]
+		slid = maxf(slid, fl._run[4 * k + 3])
+		if fl.cur[k] > 0:
+			chan_lo = minf(chan_lo, fl._chan[k])
+			chan_hi = maxf(chan_hi, fl._chan[k])
+	check(on and slid > 0.1, "the lava's surface slides on and never back (%.2f cells)" % slid)
+	check(chan_hi > 2.0 * chan_lo, "it gathers into channels (%.2f to %.2f)" % [chan_lo, chan_hi])
+	check(not fl.mat.shader.code.contains("#define LAVA_HIGH"), "Standard draws the unlit lava")
+	var plain: int = (fl.mi.mesh as ArrayMesh).surface_get_array_len(0)
+	var GM2 = load("res://render/GlobeMesh.gd")
+	var was_flat: bool = GM2.flat
+	GM2.flat = true                # High quality is the flat world's
+	st2.quality = "high"
+	vo2.call("update", 1.0 / 12.0, fake2)
+	check(fl.mat.shader.code.contains("#define LAVA_HIGH") and (fl.mi.mesh as ArrayMesh).surface_get_array_len(0) > plain,
+		"High quality lights it, on a finer mesh")
+	st2.quality = "standard"
+	vo2.call("update", 1.0 / 12.0, fake2)
+	GM2.flat = was_flat
+	check(not fl.mat.shader.code.contains("#define LAVA_HIGH"), "...and back, live")
+	st2.volcano_vfx = "original"
+	vo2.call("update", 1.0 / 12.0, fake2)
+	check(not bool(vo2.call("take_splat", w2, 64.0, 64.0)), "Original keeps the lava blob sprites")
 	st2.volcano_vfx = "eruption"
 	vo2.call("update", 1.0 / 12.0, fake2)
 	var gone := true
@@ -68803,6 +68906,69 @@ func test_volcano_flow_vfx() -> void:
 	check(f2 == null, "...and the eruption volcano has no flow field")
 	vo2.free()
 	fake2.free()
+	# New lava runs open and orange, then a crust closes over it, last in a channel.
+	check(is_equal_approx(LF.fresh_at(1.0, 0.0), 1.0) and is_equal_approx(LF.fresh_at(LF.YELLOW_TURNS, 0.0), 0.5)
+		and is_equal_approx(LF.fresh_at(200.0, 1.0), 0.0),
+		"new lava is yellow, then orange, then crusted")
+	check(LF.fresh_at(25.0, 1.0) > LF.fresh_at(25.0, 0.0), "a channel stays open longer than its banks")
+	var w3 = PopWorld.new()
+	w3.set_burn(64, 64, 250)
+	var lf3 = LF.new(null, 64, 64)
+	var at3: int = 4 * (lf3.box * lf3.n + lf3.box) + 3
+	lf3.update_turn(w3)
+	var new_a := int(lf3._hb[at3])
+	for t in range(100):
+		lf3.update_turn(w3)
+	check(new_a == 255 and int(lf3._hb[at3]) == 0 and int(lf3._hb[at3 + 40]) == 255,
+		"the field ages each cell from its own arrival (%d -> %d)" % [new_a, int(lf3._hb[at3])])
+	# The black crust stays long after the fire, whole, and then wears away.
+	check(LF.skin_at(0) == 255 and LF.skin_at(LF.SKIN_HOLD) == LF.SKIN_COLD and LF.skin_at(100000) == 0,
+		"cooled lava keeps its crust for %d turns, then loses it" % LF.SKIN_HOLD)
+	# It stays where it is as the camera moves the drawn world, paused or not: the
+	# focus crossing the grid's edge shifts everything by the world's whole width.
+	var GM3 = load("res://render/GlobeMesh.gd")
+	var FK3 = load("res://render/vfx/FireKit.gd")
+	var was_o: Vector2 = GM3.origin
+	var host := Node3D.new()
+	var lf4 = LF.new(host, 2, 64)
+	var qf4 = load("res://render/vfx/QuakeFireField.gd").new(host, 2, 64)
+	var w4 = PopWorld.new()
+	w4.set_burn(2, 64, 250)
+	GM3.origin = Vector2(127.0, 64.0)
+	lf4.update_turn(w4)
+	qf4.update_turn(w4)
+	var seats_ok := true
+	for o in [Vector2(127.0, 64.0), Vector2(1.0, 64.0), Vector2(20.0, 64.0)]:
+		GM3.origin = o
+		lf4.set_frame(0.5, null)
+		qf4.set_frame(null)
+		var want: Vector3 = FK3.flat_raw_cell(2.0, 64.0, 0.0)
+		seats_ok = seats_ok and lf4.mi.position.is_equal_approx(want) and qf4.mi.position.is_equal_approx(want)
+	# Main ticks the lava BEFORE it reads the camera keys: the later move must reach it.
+	var ground := ShaderMaterial.new()
+	ground.shader = FK3.shader("lava_flow")
+	ground.set_shader_parameter("curve_focus", Vector2(20.0, -64.0))
+	lf4.set_frame(0.5, ground)
+	ground.set_shader_parameter("curve_focus", Vector2(20.0, -61.0))
+	FK3.recurve(ground)
+	check(lf4.mat.get_shader_parameter("curve_focus") == Vector2(20.0, -61.0),
+		"a camera move after the lava's frame reaches the lava in the same frame")
+	GM3.origin = Vector2(127.0, 64.0)
+	LF.seat_all()
+	check(lf4.mi.position.is_equal_approx(FK3.flat_raw_cell(2.0, 64.0, 0.0)), "...and its place with it")
+	GM3.origin = was_o
+	check(seats_ok, "the lava and the quake's rock follow the drawn world every frame")
+	host.free()
+	# The Meteor's crater is the same field.
+	var met = load("res://render/MeteorVfx.gd").new()
+	met._world = w2
+	met._gx = 64
+	met._gy = 64
+	met._s_lava()
+	met.lava_look(true, false)
+	check(met._lava != null and met._lava.mat.shader.code.contains("#define LAVA_HIGH"),
+		"the Meteor's crater draws the same lava, in both looks")
+	met.free()
 
 
 # THE ASCENSION SMOKES (OURS; Settings.chimney_smoke / ruin_smoke,
@@ -68843,6 +69009,87 @@ func test_asc_smoke() -> void:
 	eq(s2.smoke_blend, "d3d", "a saved smoke_blend is skipped by load_look")
 	eq(s2.chimney_smoke, "original", "...while a saved chimney_smoke is kept")
 
+	# The simulated column over fires and ruins: a key without a row, whose stored
+	# smoke loads whole and holds both the smoke and its light.
+	var s3 = St.new()
+	eq(s3.fire_smoke, "volume", "fire_smoke: the simulated column is the default")
+	check("fire_smoke" in St.look_keys() and LR.row_for("fire_smoke").is_empty(), "...a look key with no row")
+	eq(St.LOOK_FAITHFUL["fire_smoke"], "puffs", "...and not in the Faithful look")
+	var SS = load("res://render/vfx/SimSmoke.gd")
+	var si: Dictionary = SS.info()
+	var st3: ImageTexture3D = SS.texture()
+	eq([st3.get_width(), st3.get_height(), st3.get_depth()], [int(si["cell"]) * int(si["cols"]),
+		int(si["cell"]) * int(si["rows"]), int(si["height"])], "the stored smoke loads whole")
+	var whole := Image.load_from_file(SS.FILE + ".png")
+	var mid := whole.get_region(Rect2i(0, whole.get_height() / 2, whole.get_width(), int(si["cell"]) * int(si["rows"])))
+	var most := Vector2.ZERO
+	for y in range(0, mid.get_height(), 3):
+		for x in range(0, mid.get_width(), 3):
+			var px := mid.get_pixel(x, y)
+			most = Vector2(maxf(most.x, px.r), maxf(most.y, px.g))
+	check(most.x > 0.3 and most.y > 0.6, "...with smoke in red and light in green")
+	var hold := Node3D.new()
+	var colm: MeshInstance3D = SS.make(hold, {"height": 4.0})
+	SS.drive(colm, 1.0, 0.5, 1.6, -1.0)
+	var cm := colm.material_override as ShaderMaterial
+	check(colm.visible and float(cm.get_shader_parameter("head")) < 1.0 \
+		and float(cm.get_shader_parameter("tail")) < 0.0, "new smoke climbs, and stands on its fire")
+	SS.drive(colm, 9.0, 0.5, 20.0, 1.6)
+	check(float(cm.get_shader_parameter("tail")) > 0.0, "...and clears from the foot once it is out")
+	SS.drive(colm, 9.0, 0.0, 20.0, 5.0)
+	check(not colm.visible, "no strength, no draw")
+	hold.free()
+
+	# The Firestorm with it on: a rock and a trail a meteor, a simulated burst a landing.
+	var was_on: bool = SS.on
+	SS.on = true
+	var fsv = load("res://render/vfx/FirestormVfx.gd").new()
+	var met: Dictionary = fsv._make_meteor(3)
+	check(met.has("head") and met.has("trail") and not met.has("smk"), "a meteor is a rock and a trail")
+	var pw = load("res://sim/World.gd").new()
+	var hit: Dictionary = fsv._make_impact(pw, Vector3.ZERO, 5.0, 5.0, true, false)
+	var bursts := func(d: Dictionary) -> int:
+		return d["items"].filter(func(i): return i["mat"].get_shader_parameter("sheet") != null).size()
+	eq(bursts.call(hit), 1, "a landing plays the simulated explosion")
+	eq(bursts.call(fsv._make_impact(pw, Vector3.ZERO, 5.0, 5.0, false, false)), 0, "...but not on water")
+	# The Volcano's bombs fly in curves: the trail keeps where they went, newest first.
+	var tr = SS.Trail.new(fsv, 1.0, 1.3)
+	for i in range(40):
+		tr.note(Vector3(i * 0.1, 0, 0), i * 0.06)
+	eq(tr.pts.size(), 24, "a trail keeps its last 24 points")
+	check(tr.pts[0].x > tr.pts[5].x and tr.back().x < -0.9, "...newest first, flames blown back")
+	check(absf(tr.gone[0] - 3.9) < 0.01 and absf(tr.gone[0] - tr.gone[1] - 0.1) < 0.01, "...and how far it has flown")
+	tr.note(Vector3(-124, 0, 0), 2.5)
+	eq(tr.pts.size(), 1, "...starting again when the world is laid out afresh")
+	var vov = load("res://render/vfx/VolcanoVfx.gd").new()
+	vov.variant = "flow"
+	vov.sim = true
+	var vol: Dictionary = vov._make_volcano(Vector2i(5, 5))
+	check(vol.has("column") and not vol["emit"].has("ash"), "the volcano's ash is the simulated column")
+	check(vov.owns_bombs() and vov._make_trail(true).has("path"), "...and its bombs are burning rocks")
+	check(vov._make_trail(false)["emit"].size() == 2, "...while its plain rocks keep their smoke")
+	vov.clear()
+	vov.sim = false
+	check(not vov.owns_bombs() and vov._make_volcano(Vector2i(6, 6))["emit"].has("ash"), "puffs: the older volcano")
+	vov.free()
+	# Dust thrown up by the ground: fewer, bigger, each a simulated billow.
+	var bv = load("res://render/BlastVfx.gd")
+	var is_billow := func(p: GPUParticles3D) -> bool:
+		var bm = (p.draw_pass_1 as QuadMesh).material
+		return bm is ShaderMaterial and bm.get_shader_parameter("sheet") != null
+	check(is_billow.call(bv.billow_dust(fsv, 7, 1.1, Color.WHITE, 0.5, 1.5, 0.5, 0.45)), "a blast's dust is simulated billows")
+	var ef = load("res://render/vfx/EarthFx.gd").new()
+	var dc: GPUParticles3D = ef.dust_cloud(30, Vector2.ONE, 2.0, 1.0, 0.3)
+	check(is_billow.call(dc) and dc.amount == 12, "...and so is the earthquake's")
+	SS.on = false
+	check(not is_billow.call(bv.billow_dust(fsv, 7, 1.1, Color.WHITE, 0.5, 1.5, 0.5, 0.45)) \
+		and ef.dust_cloud(30, Vector2.ONE, 2.0, 1.0, 0.3).amount == 30, "puffs: the older dust")
+	ef.free()
+	check(fsv._make_meteor(4).has("smk"), "puffs: the older meteor")
+	eq(bursts.call(fsv._make_impact(pw, Vector3.ZERO, 5.0, 5.0, true, false)), 0, "puffs: the older landing")
+	SS.on = was_on
+	fsv.free()
+
 	var AS = load("res://render/vfx/AscSmoke.gd")
 	# The chimney: no occupant, no smoke; more people, more smoke; full = 1.
 	eq(AS.chimney_density(0, 5), 0.0, "an empty hut draws no Ascension smoke")
@@ -68861,6 +69108,7 @@ func test_asc_smoke() -> void:
 	check(AS.chimney_mesh() == m and AS.chimney_material() == AS.chimney_material(),
 		"every hut shares the mesh and the material")
 	check(FileAccess.file_exists(AS.CHIMNEY_SHADER), "the chimney shader exists")
+	check(AS.chimney_material().get_shader_parameter("sheet") != null, "...and has its sheet of simulated smoke")
 	# A real hut node: the plume follows set_occupants under both looks.
 	var Smoke = load("res://render/BuildingSmoke.gd")
 	var FxBank = load("res://render/EffectSprites.gd")
@@ -68888,8 +69136,37 @@ func test_asc_smoke() -> void:
 	Smoke.ascension = true
 	sm.set_occupants(0)
 	check(not sm.is_ascension_drawn(), "emptied: the plume stops")
-	Smoke.ascension = was
 	host.free()
+	# THE THREE CASES, on every building with a chimney and every head count it can
+	# have: empty none, part-filled a run of puffs and then a gap, full no gap. The
+	# shader draws a puff when its rank (COLOR.a) is under the density.
+	check(FileAccess.get_file_as_string(AS.CHIMNEY_SHADER).contains("step(COLOR.a, density - 0.0001)"),
+		"the shader ranks its puffs against the density")
+	var cols: PackedColorArray = m.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+	for kind in [[1, "obj145"], [2, "obj146"], [3, "obj147"], [4, "obj117"]]:
+		var hut := Node3D.new()
+		var pl = Smoke.new()
+		check(pl.setup(hut, kind[1], kind[0], 0, fx), "%s takes a plume" % kind[1])
+		var cap: int = Smoke.capacity_of(kind[0])
+		var last := 0
+		for n in range(0, cap + 1):
+			pl.set_occupants(n)
+			var dens: float = pl.ascension_density()
+			var drawn := 0
+			for k in range(AS.PUFFS):
+				drawn += 1 if cols[k * 4].a <= dens - 0.0001 else 0
+			var what := "%s with %d of %d" % [kind[1], n, cap]
+			if n == 0:
+				check(not pl.is_ascension_drawn() and pl.subtype() == Smoke.SUB_NONE, what + ": no smoke")
+			elif n < cap:
+				check(pl.is_ascension_drawn() and drawn > last and drawn < AS.PUFFS, what + ": puffs, then a gap")
+				eq(pl.subtype(), Smoke.SUB_PARTIAL, "...where the original puffs on and off")
+			else:
+				check(pl.is_ascension_drawn() and drawn == AS.PUFFS, what + ": continuous")
+				eq(pl.subtype(), Smoke.SUB_FULL, "...where the original has its column")
+			last = drawn
+		hut.free()
+	Smoke.ascension = was
 	# The ruin: strength from the entry's scale and life, and it never writes it.
 	var SC = load("res://sim/SmokeColumn.gd")
 	eq(AS.ruin_strength(1.0, 0, 6000), 0.0, "a spent column draws nothing")
@@ -69101,6 +69378,31 @@ func test_spell_clouds() -> void:
 	check(tor._bmi != null and tor._mmi == null, "the Tornado's deck is stacked discs")
 	# Feedback, 2026-11-09: v2's 2.8 s lingered; a brief flash-cloud, still long enough to see.
 	check(blt.life >= 1.0 and blt.life <= 2.0, "the Lightning cloud is brief (1..2 s) but readable")
+	# bolt_cloud (docs/ascension/lightning_cloud.md): the thunderhead with real depth, no row.
+	eq(St.new().bolt_cloud, "volume", "bolt_cloud: the thunderhead with depth is the default")
+	check("bolt_cloud" in St.look_keys() and LR.row_for("bolt_cloud").is_empty(), "...a look key with no row")
+	eq(St.LOOK_FAITHFUL["bolt_cloud"], "puffs", "...and not in the Faithful look")
+	check(main_src.contains("SpellCloud.bolt_volume = "), "Main pushes it")
+	check(blt._head != null and blt._mmi == null, "the bolt's cloud is the thunderhead, no puffs")
+	SC.bolt_volume = false
+	var old: Node3D = SC.bolt(1.0)
+	check(old._head == null and old._mmi != null, "...and puffs when the key says so")
+	old.free()
+	SC.bolt_volume = true
+	var lumps: Array = SC.head_lumps(3.0)
+	var head_src := FileAccess.get_file_as_string("res://render/spell_thunderhead.gdshader")
+	eq(lumps.size(), 7, "seven lumps")
+	check(head_src.contains("const int LUMPS = 7;"), "...as many as the shader reads")
+	check(lumps == SC.head_lumps(3.0) and lumps != SC.head_lumps(4.0), "the same bolt heaps the same cloud, another a different one")
+	var bx: Array = [blt._head.get_shader_parameter("box_lo"), blt._head.get_shader_parameter("box_hi")]
+	var boxed := true
+	for l in blt._head.get_shader_parameter("lumps"):
+		boxed = boxed and l.x - l.w > bx[0].x and l.x + l.w < bx[1].x and l.z - l.w > bx[0].z \
+			and l.z + l.w < bx[1].z and l.y + l.w < bx[1].y
+	check(boxed, "every lump stands inside the box that is drawn")
+	check(blt._head.get_shader_parameter("glow_a").w > 2.0, "lit from inside on the frame the bolt falls")
+	check(SC.stroke_light(blt._strokes, 0.14)[0].w > SC.stroke_light(blt._strokes, 0.12)[0].w, "the return stroke lights it again")
+	check(SC.stroke_light(blt._strokes, 1.9)[0].w < 0.05, "dark by the time it goes")
 	for n in [hur, thu, tor, blt]:
 		n.free()
 
@@ -69135,7 +69437,7 @@ func test_air_vfx() -> void:
 		if not row.is_empty():
 			eq(row["group"], "Spells", "...in the Spells group")
 			eq(row["choices"], _spell_row_choices(key, spec[2]), "...offering Ascension (its default) and Original")
-	for f in ["tornado_funnel", "tornado_dust", "swarm_insects"]:
+	for f in ["tornado_volume", "tornado_funnel", "tornado_dust", "swarm_insects"]:
 		check(FileAccess.file_exists("res://render/%s.gdshader" % f), "shader %s exists" % f)
 	# Tornado: each look builds, takes a column, and loses segments from the TOP
 	# the way the sim's dying phase does (indices re-pair, the foot stays put).
@@ -69158,7 +69460,20 @@ func test_air_vfx() -> void:
 		eq(int(n.get("_count")), 15, "%s: the dying column loses a segment" % v)
 		eq((n.get("_prev") as PackedVector4Array)[0], top,
 			"%s: ...from the TOP, so segment k still blends from segment k" % v)
-		check(v == "dust" or (n.get("_shells") as Array).size() == 2, "%s: two funnel shells" % v)
+		var bodies: int = {"dust": 0, "funnel": 2, "storm": 1}[v]
+		eq((n.get("_shells") as Array).size(), bodies, "%s: funnel bodies" % v)
+		if v == "storm":
+			# The cylinder holds every segment, out to where the noise throws dust.
+			var vm: ShaderMaterial = n.get("_shells")[0][1]
+			check(float(vm.get_shader_parameter("hull_r")) >= sc[1] * TV.RADIUS_PER_SCALE * 1.45
+				and float(vm.get_shader_parameter("hull_hi")) > pts[0].y,
+				"storm: the cloud's cylinder covers the column")
+			var di: Dictionary = TV._dust_info()
+			var dt: ImageTexture3D = TV._dust_tex()
+			eq([dt.get_width(), dt.get_height(), dt.get_depth()],
+				[int(di["cell"]) * int(di["cols"]), int(di["cell"]) * int(di["rows"]), int(di["height"])],
+				"storm: the baked tornado loads whole")
+			eq((di["turn"] as Array).size(), 17, "storm: its turn is known at every height the shader reads")
 		n.free()
 	# Swarm: same world points as the decoded marks, motion in engine units.
 	var SM = load("res://render/SwarmMarks3D.gd")
@@ -69311,12 +69626,21 @@ func test_quake_fire_field() -> void:
 	var f = FF.new(null, 41, 40)
 	var hot: int = f.update_turn(w)
 	eq(hot, 2, "two cells burn: 196 and 129 (128 and 90 do not)")
-	eq(f._tongues.size(), 2 * FF.TONGUES_PER_CELL, "flames: a fixed number per burning cell")
-	var on := {}
-	for t in f._tongues:
-		on[Vector2i(int(floor(t[0])), int(floor(t[1])))] = true
-	check(on.size() == 2 and on.has(Vector2i(40, 40)) and on.has(Vector2i(41, 40)),
-		"...and only on those cells")
+	# Flames stand on a share of the burning cells, and only on those: a whole
+	# burning block says both.
+	var w3 := PopWorld.new()
+	for y in range(30, 50):
+		for x in range(32, 50):
+			w3.set_burn(x, y, 196)
+	var f3 = FF.new(null, 41, 40)
+	var hot3: int = f3.update_turn(w3)
+	var share := float(f3._tongues.size()) / float(hot3)
+	check(hot3 == 360 and share > 0.15 and share < 0.45, "a share of the burning cells carry a flame (%.2f)" % share)
+	var astray := 0
+	for t in f3._tongues + f._tongues:
+		var wt: PopWorld = w3 if t in f3._tongues else w
+		astray += 0 if int(wt.get_burn(int(floor(t[0])), int(floor(t[1])))) > 128 else 1
+	eq(astray, 0, "...and none stands anywhere else")
 	var mask_ok := true
 	for j in range(f.n):
 		for i in range(f.n):
@@ -69329,7 +69653,12 @@ func test_quake_fire_field() -> void:
 	w.set_burn(40, 40, 100)
 	w.set_burn(41, 40, 100)
 	eq(int(f.update_turn(w)), 0, "burn out: no flames")
-	eq(f._tongues.size(), 0, "...and no glow cells")
+	eq(f._tongues.size(), 0, "...and none is left")
+	var scorch: float = f._mem[14 * f.n + 13]
+	check(scorch > 0.9 and scorch < 1.0, "the scorch stays a while")
+	for k in range(int(FF.MEM_TURNS) + 1):
+		f.update_turn(w)
+	eq(f._mem[14 * f.n + 13], 0.0, "...then goes")
 	# A whole rift quake under the manager: the flames follow the sim, nothing is
 	# written, and every node is gone once it is over.
 	var w2 := PopWorld.new()
@@ -69364,6 +69693,30 @@ func test_quake_fire_field() -> void:
 							truth += 1
 				if truth != cells:
 					agree = false
+	# The rift's own line: wide in the middle, shut at both ends, its floor under
+	# the ground everywhere it is open.
+	var q = EV.SCRIPTS["quake"].new()
+	mgr.add_child(q)
+	q.setup(w2, {"spell": "quake", "cx": 80, "cy": 80, "dir": 1, "life": 59}, "rift")
+	var rt: Image = q._rift_tex.get_image()
+	var mid_w := rt.get_pixel(rt.get_width() / 2, 0).g
+	check(mid_w > 0.3 and rt.get_pixel(1, 0).g < 0.05 and rt.get_pixel(rt.get_width() - 2, 0).g < 0.05,
+		"the rift is open in the middle (%.2f) and pinched at the ends" % mid_w)
+	var sunk := true
+	for i in range(rt.get_width()):
+		var px := rt.get_pixel(i, 0)
+		sunk = sunk and (px.g < 0.02 or px.b < 300.0 * GM.height_wu() / 1024.0)
+	check(sunk, "...with its lava below the ground")
+	check(not q._mat.shader.code.contains("#define LAVA_HIGH"),
+		"Standard draws the unlit rift")
+	s2.quality = "high"
+	q._look()
+	check(q._mat.shader.code.contains("#define LAVA_HIGH") and q._fire.mat.shader.code.contains("#define LAVA_HIGH"),
+		"High quality lights the rift and its rock")
+	s2.quality = "standard"
+	q._look()
+	check(not q._mat.shader.code.contains("#define LAVA_HIGH"), "...and back, live")
+	q.free()
 	check(seen_hot > 5, "the strip burned under the rift look (%d cells)" % seen_hot)
 	check(agree, "every turn the field's burning cells equal the sim's")
 	var live := 0
@@ -69608,13 +69961,13 @@ func test_spell_shot_vfx() -> void:
 	var SS = load("res://sim/SpellShot.gd")
 	var k := "spell_shot_vfx"
 	var s1 = St.new()
-	eq(s1.get(k), "motes", "spell_shot_vfx: motes is the Ascension default")
-	eq(St.SPELL_SHOT_VFX_CHOICES, ["original", "ribbon", "motes", "weave", "sparkle"], "...its choices")
+	eq(s1.get(k), "plume", "spell_shot_vfx: plume is the Ascension default")
+	eq(St.SPELL_SHOT_VFX_CHOICES, ["original", "ribbon", "motes", "weave", "sparkle", "plume"], "...its choices")
 	check(k in St.look_keys(), "spell_shot_vfx is a look key")
 	s1.apply_preset("faithful")
 	eq(s1.get(k), "original", "the faithful preset draws the decoded sparks")
 	s1.set_look("ascension")
-	eq(s1.get(k), "motes", "flipping back restores the Ascension value")
+	eq(s1.get(k), "plume", "flipping back restores the Ascension value")
 	s1.set_look("faithful")
 	eq(s1.get(k), "original", "...and the live toggle flips it again")
 	for v in St.SPELL_SHOT_VFX_CHOICES:
@@ -72291,11 +72644,59 @@ func test_unit_model_hand_flames() -> void:
 	ub.free()
 
 
+# THE SIGNATURE MOVES (OURS, docs/ascension/units.md): the firewarrior's blast, the preacher's
+# sermon with his book, the warrior's sword thrust. Read off the baked rows and the tables.
+func test_unit_signature_moves() -> void:
+	var UM = load("res://render/UnitModels.gd")
+	var want := {"firewarrior": {7: "fire_blast"}, "warrior": {13: "sword_thrust"},
+		"preacher": {20: "book_out", 21: "sermon_read", 22: "sermon_one", 23: "sermon_two", 24: "book_out"}}
+	for unit in want:
+		var um = UM.new()
+		check(um.load_unit(unit), "the baked %s loads" % unit)
+		for bank in want[unit]:
+			eq(String(UM.clip_entry(um.table, {}, bank).get("clip", "")), want[unit][bank],
+				"%s bank %d plays its own clip" % [unit, bank])
+		if unit != "preacher":
+			check(um.book_mm == null, "the %s carries no book" % unit)
+			um.free()
+			continue
+		# one pose joins the sermon: every clip's two ends are the same drawn pose
+		var img: Image = um._pimg
+		var first := func(cn: String) -> int: return int(um.clips[cn]["row"])
+		var base: int = first.call("sermon_read")
+		var ends := [int(first.call("book_out")) + int(um.clips["book_out"]["frames"]) - 1,
+			first.call("sermon_one"), first.call("sermon_two")]
+		var worst := 0.0
+		for r in ends:
+			for x in range(0, um.vat_cols, 7):
+				var a := img.get_pixel(x, r)
+				var b := img.get_pixel(x, base)
+				worst = maxf(worst, Vector3(a.r - b.r, a.g - b.g, a.b - b.b).length())
+		check(worst < 0.02, "book-out ends and both gestures start in the reading pose (%.3f)" % worst)
+		# the book in plays the book out backwards
+		var bin: Dictionary = um.table["banks"]["24"]
+		check(is_equal_approx(UM.clip_phase(bin, false, 0, 4, 0, 0.0), 1.0), "book in starts with the book open")
+		check(is_zero_approx(UM.clip_phase(bin, false, 3, 4, 0, 0.0)), "...and ends with it away")
+		# the book: a matrix per row of every sermon clip, none for any other clip
+		eq(um.book_rows.size(), 4, "four clips draw the book")
+		for cn in ["book_out", "sermon_read", "sermon_one", "sermon_two"]:
+			eq((um.book_rows[int(um.clips[cn]["row"])] as PackedFloat32Array).size(),
+				12 * int(um.clips[cn]["frames"]), "a book matrix per row of %s" % cn)
+		var out: PackedFloat32Array = um.book_rows[int(um.clips["book_out"]["row"])]
+		check(is_zero_approx(out[0]) and is_zero_approx(out[5]), "no book yet as he reaches for it")
+		var two: PackedFloat32Array = um.book_rows[int(um.clips["sermon_two"]["row"])]
+		var top := -INF
+		for f in range(two.size() / 12):
+			top = maxf(top, two[f * 12 + 7])
+		check(top > two[7] + 0.25, "gesture two lifts the book (%.2f from %.2f)" % [top, two[7]])
+		um.free()
+
+
 # THE WARRIOR PRAYS EMPTY-HANDED (OURS): the original's pray sprite has his shield on the
 # back and his sword at the hip, so the baker's +stow clip re-seats both props on the body
 # (tools/blender/warrior_stow.json, docs/ascension/units.md "The warrior's pray"). Read off
 # the BAKED rows, over the vertices the mesh actually draws: with the props in his raised
-# hands the sword stood above the fists (max height 1.0 of his stand height, 0.65 wide of him).
+# hands the sword stands well above the fists.
 func test_warrior_pray_props() -> void:
 	var dir := "res://ascension_data/units/"
 	if not FileAccess.file_exists(dir + "warrior.json"):
@@ -72319,8 +72720,9 @@ func test_warrior_pray_props() -> void:
 			var o: int = (row * w + int(c)) * 8
 			top = maxf(top, vat.decode_half(o + 2))
 			xmin = minf(xmin, vat.decode_half(o))
-	check(top < 0.92, "praying, nothing stands above the raised fists (top %.3f; the sword was 1.015)" % top)
-	check(xmin > -0.5, "praying, the sword is not held out to his right (x min %.3f; was -0.645)" % xmin)
+	# his fists themselves reach 0.999; baked with STOW=off the sword in them reaches 1.098
+	check(top < 1.05, "praying, nothing stands above the raised fists (top %.3f; sword in hand 1.098)" % top)
+	check(xmin > -0.5, "praying, the sword is not held out to his right (x min %.3f)" % xmin)
 	var src := FileAccess.get_file_as_string("res://tools/blender/warrior_stow.json")
 	check(src.contains("\"shield\"") and src.contains("\"sword\""), "the stow table names both props")
 	var bake := FileAccess.get_file_as_string("res://tools/blender/bake_unit.sh")
@@ -76174,38 +76576,53 @@ func test_cast_lightning() -> void:
 	# gating: only the cast clip's rows, only with the key on
 	var src := FileAccess.get_file_as_string("res://render/UnitModels.gd")
 	check(src.contains("if cast_fx != null and cast_on and row == cast_row and not gh:"), "UnitModels draws arcs only for the cast clip's rows with the key on")
-	# envelope: nothing before the crouch builds or after the pose is released, full mid-cast
-	check(CL.envelope(0.0) < 0.01 and CL.envelope(1.0) < 0.01, "no lightning at the first and last frame")
-	check(CL.envelope(0.45) > 0.9, "full crackle in the hop and the held pose")
-	check(CL.envelope(0.15) > 0.0 and CL.envelope(0.15) < CL.envelope(0.45), "it builds through the crouch")
-	# the renderer: nothing cast -> hidden; one caster -> a mesh; same epoch -> same arcs; new epoch -> new
+	# the clock is the sprite's twelve frames: the original's purple is in frames 1..9 only
+	check(CL.envelope(0.0) < 0.01 and CL.envelope(CL.LAST_FRAME) < 0.01 and CL.envelope(11.0) < 0.01, "no lightning on the first frame, nor on the last two")
+	check(CL.LAST_FRAME < 10.0, "it is over before the ten-turn pose ends, so nothing is cut off")
+	check(CL.envelope(5.0) > 0.99, "full strength mid-cast")
+	check(CL.envelope(1.2) > 0.0 and CL.envelope(1.2) < CL.envelope(3.0) and CL.envelope(8.0) < CL.envelope(6.0), "it builds, then dies away")
+	var e := {"warp": [[0, 0], [0.164, 0.319], [0.927, 0.511], [1, 1]]}
+	for p in [0.0, 0.1, 0.5, 0.9, 1.0]:
+		check(absf(UM.unwarp(e, UM.warp(e, p)) - p) < 1e-5, "unwarp undoes warp at %.1f" % p)
+	eq(UM.unwarp({}, 0.4), 0.4, "...and is the identity without one")
+	# the renderer: nothing cast -> hidden; one caster -> instances; same clock -> same picture
 	var fx = CL.new()
-	var anch := PackedVector3Array()
-	for i in range(CL.A_COUNT):
-		anch.append(Vector3(0.1 * i - 0.3, 0.1 + 0.12 * i, 0.0))
+	var anch := PackedVector3Array([Vector3(-0.3, 0.7, 0), Vector3(0.35, 0.7, 0), Vector3(-0.3, 1.1, 0),
+		Vector3(-0.3, 0.6, 0), Vector3(0, 0.58, 0), Vector3(-0.1, 0.1, 0), Vector3(0.1, 0.1, 0), Vector3(0, 0.85, 0)])
+	eq(anch.size(), CL.A_COUNT, "one point per anchor slot")
+	# the prepared shader list warms exactly this mesh and these instances
+	var draw := "[[%d,%d,3]]" % [fx.multimesh.mesh.surface_get_format(0), Mesh.PRIMITIVE_TRIANGLES]
+	check(FileAccess.get_file_as_string("res://ascension_data/shader_manifest.json").contains(
+		'{"draw":%s,"file":"res://render/cast_lightning.gdshader"}' % draw), "shader_manifest.json lists it as drawn: %s" % draw)
+	var frame := func(fpos: float) -> PackedFloat32Array:
+		fx.begin()
+		fx.add_caster(7, fpos, anch, Vector3.ZERO, Vector2(0, 1), 1.0)
+		var w: PackedFloat32Array = fx.written()
+		fx.finish()
+		return w
 	fx.begin()
 	fx.finish()
 	check(not fx.visible and fx.arcs_drawn == 0, "no casters: hidden, no arcs")
-	fx.begin()
-	fx.add_caster(7, 1, 0.0, anch, Vector3.ZERO, Vector2(0, 1), 1.0)
-	fx.finish()
-	check(not fx.visible, "a caster at the envelope's zero builds nothing")
-	fx.begin()
-	fx.add_caster(7, 1, 0.45, anch, Vector3.ZERO, Vector2(0, 1), 1.0)
-	var a1: int = fx.arcs_drawn
-	fx.finish()
-	check(fx.visible and a1 > 0 and fx.mesh.get_surface_count() == 1, "a caster mid-cast: arcs drawn into one surface")
-	var v1: PackedVector3Array = fx.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
-	fx.begin()
-	fx.add_caster(7, 1, 0.45, anch, Vector3.ZERO, Vector2(0, 1), 1.0)
-	fx.finish()
-	var v2: PackedVector3Array = fx.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
-	eq(v2, v1, "the same epoch redraws the same arcs")
-	fx.begin()
-	fx.add_caster(7, 2, 0.45, anch, Vector3.ZERO, Vector2(0, 1), 1.0)
-	fx.finish()
-	var v3: PackedVector3Array = fx.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
-	check(v3 != v1, "a new epoch re-rolls the arcs (the flicker)")
+	check((frame.call(0.0) as PackedFloat32Array).is_empty() and not fx.visible, "the first frame builds nothing")
+	var w1: PackedFloat32Array = frame.call(5.0)
+	check(fx.visible and fx.arcs_drawn > 0, "mid-cast: arcs drawn")
+	eq(fx.multimesh.visible_instance_count, w1.size() / CL.STRIDE, "every piece written is an instance drawn")
+	eq(frame.call(5.0), w1, "a held clock (a paused game) redraws the same arcs")
+	check(frame.call(5.5) != w1, "a moving one does not")
+	# a second cast (the clock goes back) rolls new kinks: instance 0's seed differs
+	frame.call(1.0)
+	check(not is_equal_approx((frame.call(5.0) as PackedFloat32Array)[13], w1[13]), "the next cast has its own bolts")
+	# every number is finite and every strength within 0..1 over the whole pose
+	var bad := 0
+	for i in range(0, 120):
+		var w: PackedFloat32Array = frame.call(float(i) * 0.1)
+		for j in range(w.size()):
+			if not is_finite(w[j]):
+				bad += 1
+		for j in range(12, w.size(), CL.STRIDE):
+			if w[j] < 0.0 or w[j] > 1.0:
+				bad += 1
+	eq(bad, 0, "no wild value anywhere in the cast")
 	fx.begin()
 	fx.finish()
 	check(not fx.visible, "the caster stops: the node hides again")
@@ -76221,6 +76638,8 @@ func test_cast_lightning() -> void:
 			var hr: Vector3 = um.cast_anch[f + CL.A_HAND_R]
 			var tip: Vector3 = um.cast_anch[f + CL.A_TIP]
 			var ft: Vector3 = um.cast_anch[f + CL.A_FOOT_L]
+			var hd: Vector3 = um.cast_anch[f + CL.A_HEAD]
+			check(hd.y > um.cast_anch[f + CL.A_TORSO].y + 0.15 and absf(hd.x - um.cast_anch[f + CL.A_TORSO].x) < 0.15, "shaman_%s: the head anchor is above the torso" % tr)
 			check(hl.distance_to(hr) > 0.4, "shaman_%s: the two hands are apart in the flung-out pose" % tr)
 			check(tip.y > maxf(hl.y, hr.y) - 0.02 and tip.y > 0.85, "shaman_%s: the staff tip is above the hands" % tr)
 			check(ft.y < minf(hl.y, hr.y) - 0.3, "shaman_%s: the foot anchor is well below the hands (she is mid-hop in this pose)" % tr)

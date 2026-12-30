@@ -25,34 +25,36 @@
 // lower than the ground's own drop, so the deck never sinks into the land, and
 // being linear it leaves the view ray straight: p = A + Bt.
 //
-// Cost: at most STEPS steps of two texture reads; steps above the cloud's height
+// Cost: at most STEPS steps of four texture reads; steps above the cloud's height
 // envelope or outside its radius read nothing, and an opaque ray stops early.
 shader_type spatial;
-render_mode unshaded, blend_mix, depth_draw_never, cull_front, shadows_disabled;
+render_mode unshaded, blend_mix, depth_draw_never, cull_front, shadows_disabled, fog_disabled;
 
 #include "res://render/spell_cloud.gdshaderinc"
 
 uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+uniform sampler3D vol_detail : filter_linear_mipmap, repeat_enable;   // the sky clouds' billows
 uniform float r_eye = 0.80;        // the drawn eye: cloud overhangs the calm's rim
 uniform float r_wall = 3.0;
 uniform float r_disc = 5.7;        // the solid disc's edge
 uniform float r_out = 9.0;
 uniform float r_drum = 10.0;       // the mesh's radius
 uniform float h0 = 4.3;            // floor and ceiling of the drum, wu above the node
-uniform float h1 = 5.7;
+uniform float h1 = 6.7;
 uniform float spin = 2.4;
 uniform float age = 0.0;           // the storm's age in seconds (not TIME)
 uniform float strength = 1.0;      // the cloud gathers and tears away with it
 uniform float opacity = 0.46;      // of the brightest crests (HurricaneFx.CLOUD_OPACITY)
-uniform float thickness = 4.4;     // extinction per wu
+uniform float opacity_low = 0.97;  // ...and of the whole cloud along a low ray
+uniform float thickness = 6.0;     // extinction per wu
 uniform float relief = 3.6;        // how strongly the slopes catch the light
 uniform float flash = 0.0;
 uniform vec3 flash_pos = vec3(0.0, 5.5, 0.0);
 uniform vec2 sun_g = vec2(-0.45, -0.89);   // toward the sun, grid plane (x east, y north)
-uniform vec4 col_dark : source_color = vec4(0.15, 0.17, 0.22, 1.0);
-uniform vec4 col_light : source_color = vec4(0.90, 0.90, 0.92, 1.0);
+uniform vec4 col_dark : source_color = vec4(0.030, 0.033, 0.050, 1.0);
+uniform vec4 col_light : source_color = vec4(0.27, 0.285, 0.345, 1.0);
 
-const int STEPS = 26;              // at most; a ray takes one per STEP_WU
+const int STEPS = 30;              // at most; a ray takes one per STEP_WU
 const float STEP_WU = 0.25;
 const float FLOW_P = 3.0;          // seconds a cloud sample is carried before it fades
 
@@ -191,6 +193,12 @@ void fragment() {
 	float lod = clamp(log2(px * 512.0 / (6.2831853 * r_wall))
 		+ 0.35 * log2(dl / max(abs(B.y), 0.05 * dl)), 0.3, 4.0);
 
+	// 1 looking down through it at the play (clear enough to follow), 0 along or up
+	// into it (a thick dark roof).
+	float down = smoothstep(0.26, 0.60, -B.y / dl);
+	float ang = spin * 0.75 / r_wall * age;        // the billows turn with the bands
+	float cs = cos(ang);
+	float sn = sin(ang);
 	float T = 1.0;
 	vec3 acc = vec3(0.0);
 	float see = 0.0;               // how solid the crossed cloud should look, 0..1
@@ -231,15 +239,23 @@ void fragment() {
 			continue;
 		}
 		float y = p.y - h0;
-		float dens = smoothstep(0.05, 0.95, k.m) * clamp(under * 2.2, 0.0, 1.0)
-			* clamp((y - k.base) * 6.0, 0.0, 1.0);
+		// Billows with real depth: they hang in lumps under the floor and wear its
+		// edges away, most where the cloud is seen from the side or below.
+		vec3 q = vec3(p.x * cs - p.z * sn, y * 1.25 - age * 0.05, p.x * sn + p.z * cs);
+		float fine = 0.62 * textureLod(vol_detail, q * 0.125, 0.0).r
+			+ 0.38 * textureLod(vol_detail, q.zxy * 0.33 + 0.3, 0.0).r;
+		float wear = (1.0 - fine) * mix(1.0, 0.35, down);
+		float dens = smoothstep(0.05, 0.95, k.m) * clamp((under - 0.38 * wear) * 2.6, 0.0, 1.0)
+			* clamp((y - k.base - 0.75 * wear) * 4.0, 0.0, 1.0);
 		float lit = clamp(-0.22 + 0.42 * y / max(k.top, 0.05) + 0.62 * k.h
 			+ 0.28 * y / (h1 - h0) + k.bump, 0.0, 1.0);
 		// Seen from below the cloud shows its unlit base.
 		lit *= 1.0 - 0.6 * smoothstep(0.0, 0.12, B.y / dl);
+		lit = clamp(mix(0.45 * lit + 1.5 * (fine - 0.44), lit + 0.6 * (fine - 0.5), down), 0.0, 1.0);
 		vec3 c = mix(col_dark.rgb, col_light.rgb, lit);
 		vec3 fd = p - flash_pos;
-		c += vec3(0.62, 0.74, 1.0) * flash * (0.12 + 1.6 * exp(-dot(fd, fd) * 0.16));
+		c += vec3(0.62, 0.74, 1.0) * flash * (0.10 + 1.5 * (0.2 + lit) * exp(-dot(fd, fd) * 0.42)
+			+ 0.30 * (0.3 + lit) * exp(-dot(fd, fd) * 0.07));
 		float a = 1.0 - exp(-dens * thickness * ds);
 		acc += T * a * c;
 		// THE PLAYER LOOKS THROUGH THIS. Crests and band edges carry the shape, so
@@ -253,10 +269,8 @@ void fragment() {
 	if (T > 0.996) discard;
 	float solid = 1.0 - T;
 	ALBEDO = acc / solid;
-	ALPHA = see / solid * (T < 0.07 ? 1.0 : solid) * opacity
-		// A grazing ray crosses the most cloud, which would draw a bright rim along
-		// the far edge, as a glass dome has. Give it less.
-		* mix(0.80, 1.0, smoothstep(0.08, 0.35, abs(B.y) / dl))
-		* smoothstep(5.0, 20.0, dl * t0)    // the side nearest the camera thins out
+	float full = T < 0.07 ? 1.0 : solid;
+	ALPHA = mix(full * opacity_low * smoothstep(1.0, 8.0, dl * t0 + 4.0 * smoothstep(0.0, 0.2, B.y / dl)),
+			see / solid * full * opacity * smoothstep(5.0, 20.0, dl * t0), down)
 		* smoothstep(0.0, 0.7, strength);   // thin veils while it gathers and as it dies
 }

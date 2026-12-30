@@ -90,16 +90,22 @@ PER_UNIT = {
                          "38", "39", "40", "8", "89"], push_out=True),
     "warrior": dict(banks=["12", "13", "14", "15", "16", "17", "25", "48", "49", "50", "51", "97",
                            "38", "39", "40", "8", "89"], push_out=True, extra={"91": {
-        "clip": "pushups", "anim": "S_ANIM_WARRIOR_PRESS_UP", "cycles": 1}}),
+        "clip": "pushups", "anim": "S_ANIM_WARRIOR_PRESS_UP", "cycles": 1},
+        # his PUNCH sprites sweep the sword round on a straight arm; the clip is cut to the bank's own phase
+        "13": {"clip": "sword_thrust", "anim": "S_ANIM_WARRIOR_PUNCH"}}),
     "firewarrior": dict(banks=["12", "13", "14", "15", "16", "17", "25", "48", "49", "50", "51", "97",
                                "38", "39", "40", "8", "89"], push_out=True, extra={"90": {
-        "clip": "pushups", "anim": "S_ANIM_SUPER_PRESS_UP", "cycles": 1}}),
+        "clip": "pushups", "anim": "S_ANIM_SUPER_PRESS_UP", "cycles": 1},
+        # both fists thrust out from a low lunge
+        "7": {"clip": "fire_blast", "anim": "S_ANIM_SUPER_FIST_ATTACK", "cycles": 1}}),
     "preacher": dict(extra={
-        "20": {"clip": "preach", "anim": "S_ANIM_RELIGIOUS_BOOK_OUT", "cycles": 16},
-        "21": {"clip": "preach", "anim": "S_ANIM_RELIGIOUS_PREACH", "cycles": 16},
-        "22": {"clip": "preach", "anim": "S_ANIM_RELIGIOUS_PREACH_ONE", "cycles": 10},
-        "23": {"clip": "preach", "anim": "S_ANIM_RELIGIOUS_PREACH_TWO", "cycles": 5},
-        "24": {"clip": "preach", "anim": "S_ANIM_RELIGIOUS_BOOK_IN", "cycles": 16}}, banks=["12", "13", "14", "15", "16", "17", "25", "48", "49", "50", "51", "97",
+        # the sermon with the book (docs/ascension/units.md "Signature moves"): all five banks begin
+        # and end in one reading pose, so any may follow any
+        "20": {"clip": "book_out", "anim": "S_ANIM_RELIGIOUS_BOOK_OUT"},
+        "21": {"clip": "sermon_read", "anim": "S_ANIM_RELIGIOUS_PREACH", "cycles": 16},
+        "22": {"clip": "sermon_one", "anim": "S_ANIM_RELIGIOUS_PREACH_ONE", "cycles": 1},
+        "23": {"clip": "sermon_two", "anim": "S_ANIM_RELIGIOUS_PREACH_TWO", "cycles": 1},
+        "24": {"clip": "book_out", "anim": "S_ANIM_RELIGIOUS_BOOK_IN", "warp": [[0, 1], [1, 0]]}}, banks=["12", "13", "14", "15", "16", "17", "25", "48", "49", "50", "51", "97",
                             "38", "39", "40", "8", "89"], push_out=True),
     # bank 92 SPY_JUGGLE (17 frames, ~1.4 s): the Meshy text-to-motion three-ball juggle, two plays of the bank per loop
     "spy": dict(banks=["12", "13", "14", "15", "16", "25", "48", "49", "50", "51", "97",

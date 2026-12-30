@@ -28,6 +28,9 @@ render_mode unshaded, cull_disabled, shadows_disabled, fog_disabled, blend_mix,
 
 uniform sampler2D tex : source_color, filter_linear, repeat_disable;
 uniform float bias_units = -300.0;
+// OURS, 0 for everything the original draws: 1 brings the part below the anchor in
+// front of flat ground there, so a burst centred on the ground is not cut across.
+uniform float clear_ground = 0.0;
 
 void vertex() {
 	// BaseMaterial3D's BILLBOARD_ENABLED, scale kept.
@@ -45,6 +48,11 @@ void vertex() {
 	float pivot_d = fy < -0.05 ? CAMERA_POSITION_WORLD.y / -fy : eye_d;
 	float dd = (eye_d - pivot_d) * 256.0;
 	float eff = max(pivot_d + (dd + 112.0 + bias_units) * (256.0 / 255.0) / 256.0, 0.05);
+	if (clear_ground > 0.0) {
+		float below = max(a.y - v.y, 0.0);
+		eff = max(eff - clear_ground * below * INV_VIEW_MATRIX[1].y
+				/ max(INV_VIEW_MATRIX[2].y, 0.2), 0.05);
+	}
 	vec4 pc = PROJECTION_MATRIX * vec4(v.xy, -eff, 1.0);
 	POSITION.z = pc.z / pc.w * POSITION.w;
 }

@@ -95,8 +95,31 @@ func setup(p_world, p_buildings, theme: String, terrain_mat: ShaderMaterial) -> 
 	_mesh = _make_mesh()
 	_mat = ShaderMaterial.new()
 	_mat.shader = SCATTER_SHADER
+	set_high(_high, _rays)
 	_mat.set_shader_parameter("atlas", _make_atlas())
 	return true
+
+
+# The High quality look (OURS, Settings.quality): the clutter compiled with
+# HQ_LIT, so it takes the ground's sun and shadows.
+static var _lit_shaders := {}      # traced shadows or not -> Shader
+var _high := false
+var _rays := false
+
+
+func set_high(on: bool, rays := false) -> void:
+	_high = on
+	_rays = rays
+	if _mat == null:
+		return
+	if on and not _lit_shaders.has(rays):
+		var sh := Shader.new()
+		sh.code = (SCATTER_SHADER.code as String).replace("\nshader_type spatial;",
+			"\nshader_type spatial;\n#define HQ_LIT" + ("\n#define HQ_RAYS" if rays else ""))
+		_lit_shaders[rays] = sh
+	var want: Shader = _lit_shaders[rays] if on else SCATTER_SHADER
+	if _mat.shader != want:
+		_mat.shader = want
 
 
 # --- Ring wiring -----------------------------------------------------------

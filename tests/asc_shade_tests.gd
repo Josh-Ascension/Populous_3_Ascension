@@ -34,12 +34,15 @@ func _ours_is_gated(src: String) -> Array:
 	for line in src.split("\n"):
 		n += 1
 		var s := line.strip_edges()
-		if s.begins_with("#if"):
+		if s.begins_with("#if") or s.begins_with("#elif"):
 			var mine := false
 			if not s.begins_with("#ifndef"):
-				for d in AscShade.DEFINES:
+				# UNIT_LIT: unit_vat.gdshader's own, defined only under HQ_LIT
+				for d in AscShade.DEFINES + ["UNIT_LIT"]:
 					if s.contains(d):
 						mine = true
+			if s.begins_with("#elif"):       # each branch on its own condition
+				stack.pop_back()
 			stack.append(mine)
 			continue
 		if s.begins_with("#else"):

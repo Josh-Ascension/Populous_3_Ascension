@@ -570,3 +570,17 @@ static func strike(apex: Vector3i, foot: Vector3i, ground_z: int,
 		s = int(pl.seed)
 		out.append(pl.points)
 	return {"strands": out, "seed": s}
+
+
+# OURS (the Hurricane): the strands with their heights stretched so that the top,
+# LIFT_UNITS above `ground`, comes to `top` instead. Drawn only; the walk, its
+# spread and its draws from the RNG are the decoded ones.
+static func stretched(strands: Array, ground: int, top: int) -> Array:
+	var k := float(maxi(top - ground, LIFT_UNITS / 4)) / float(LIFT_UNITS)
+	var out: Array = []
+	for s in strands:
+		var pts: Array = []
+		for p in s:
+			pts.append(Vector3i(p.x, p.y, ground + int(round(float(p.z - ground) * k))))
+		out.append(pts)
+	return out

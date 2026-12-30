@@ -252,6 +252,19 @@ var _log_buf := PackedFloat32Array()
 var _log_cap := 0
 var logs_drawn := 0
 
+# THE PREACHER'S BOOK (OURS). His sermon sprites hold an open book, which hiding the art took
+# away. tools/unit_book_anchors.py writes where it sits (on his left hand, turned to the crowd
+# when he lifts it) into <unit>.json "book", one 3x4 matrix per row of each sermon clip; the
+# book is one more MultiMesh, blended between rows exactly as the body is. Only a unit whose
+# json has "book" gets it, and only its listed clips draw one.
+const BOOK_SIZE := Vector3(0.36, 0.03, 0.25)   # open width, thickness, height along the spine; model units
+var book_rows := {}                # first VAT row of a clip -> PackedFloat32Array, 12 per row
+var book_mm: MultiMesh
+var book_mmi: MultiMeshInstance3D
+var _book_buf := PackedFloat32Array()
+var _book_cap := 0
+var books_drawn := 0
+
 # THE FIREWARRIOR'S HAND FLAMES (OURS). The sprite draws a flame in each of his
 # hands into its art (footage of the original: "orange flame marks at the
 # hands", walking, fighting and cheering alike), so hiding the art for the
@@ -462,6 +475,7 @@ func load_unit(u: String) -> bool:
 	_build_ghost()
 	_build_carry_prop(pimg, mesh)
 	_build_hand_flames(pimg, mesh)
+	_build_book()
 	_build_cast_anchors(pimg, mesh)
 	_pimg = pimg
 	for cn in clips:
@@ -727,8 +741,80 @@ func _build_hand_flames(pimg: Image, mesh: ArrayMesh) -> void:
 	add_child(flame_mmi)
 
 
+func _build_book() -> void:
+	var cfg = info.get("book", null)
+	if not (cfg is Dictionary):
+		return
+	for cn in cfg:
+		var c = clips.get(cn, null)
+		var src: Array = cfg[cn]
+		if c == null or src.size() != int(c["frames"]):
+			push_warning("UnitModels: %s book rows of %s do not match its clip" % [unit, cn])
+			continue
+		var out := PackedFloat32Array()
+		for r in src:
+			for v in r:
+				out.append(float(v))
+		book_rows[int(c["row"])] = out
+	if book_rows.is_empty():
+		return
+	var bm := StandardMaterial3D.new()
+	bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bm.vertex_color_use_as_albedo = true
+	bm.vertex_color_is_srgb = true
+	book_mm = MultiMesh.new()
+	book_mm.transform_format = MultiMesh.TRANSFORM_3D
+	book_mm.mesh = book_mesh()
+	book_mm.custom_aabb = AABB(Vector3(-400, -100, -400), Vector3(800, 200, 800))
+	book_mmi = MultiMeshInstance3D.new()
+	book_mmi.name = "UnitModels_%s_book" % unit
+	book_mmi.multimesh = book_mm
+	book_mmi.material_override = bm
+	book_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(book_mmi)
+
+
+# An open book: two leather boards in a shallow V with a block of pages on each, the spine
+# along Z, the pages facing +Y. Lit in its vertex colours like the simple log bundle.
+static func book_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hw := BOOK_SIZE.x * 0.5
+	var th := BOOK_SIZE.y
+	var hl := BOOK_SIZE.z * 0.5
+	var rise := hw * 0.28               # the outer edges stand above the spine
+	for sd in [-1.0, 1.0]:
+		# [inner x, outer x, bottom, thickness, half length, top, side]
+		for q in [[0.0, hw, 0.0, th * 0.35, hl, Color(0.30, 0.17, 0.09), Color(0.20, 0.11, 0.06)],
+				[0.0, hw * 0.93, th * 0.35, th * 0.65, hl * 0.92, Color(0.88, 0.82, 0.66), Color(0.66, 0.58, 0.42)]]:
+			var c := []
+			for x in [float(q[0]), float(q[1])]:
+				var lift: float = rise * x / hw
+				for y in [float(q[2]), float(q[2]) + float(q[3])]:
+					for z in [-float(q[4]), float(q[4])]:
+						c.append(Vector3(x * sd, y + lift, z))
+			# corners: bit 2 = outer, bit 1 = top, bit 0 = far
+			var faces := [[2, 3, 7, 6, q[5]], [0, 4, 5, 1, q[6]], [4, 6, 7, 5, q[6]],
+				[0, 2, 6, 4, q[6]], [1, 5, 7, 3, q[6]]]
+			for f in faces:
+				var order := [0, 1, 2, 0, 2, 3] if sd > 0.0 else [0, 2, 1, 0, 3, 2]
+				for k in order:
+					st.set_color(f[4])
+					st.add_vertex(c[f[k]])
+	return st.commit()
+
+
+func _grow_books(n: int) -> void:
+	if n <= _book_cap:
+		return
+	_book_cap = maxi(n, maxi(8, _book_cap * 2))
+	book_mm.instance_count = _book_cap
+	_book_buf.resize(_book_cap * 12)
+
+
 const CastLightning = preload("res://render/CastLightning.gd")
 const CAST_STAFF_FROM := 0.9           # the staff is the last tenth of the welded vertices
+const CAST_SPRITE_FRAMES := 12         # S_ANIM_FSHAMEN_CAST, banks 65-68
 const CAST_REF_PHASE := 0.5          # the cast pose with both arms out, as a share of the clip's frames
 
 
@@ -810,16 +896,19 @@ func _build_cast_anchors(pimg: Image, mesh: ArrayMesh) -> void:
 			free_h[int(uv2[i].x)] = true
 	var hands := [grip, free_h] if smx < 0.0 else [free_h, grip]
 	var torso := {}
+	var head := {}
 	var foot := [{}, {}]
 	for i in range(staff_from):
 		var v := vs[i]
 		var cc := int(uv2[i].x)
 		if absf(v.x) < 0.1 and v.y > 0.45 and v.y < 0.7:
 			torso[cc] = true
+		if absf(v.x) < 0.07 and v.y > 0.78 and v.y < 0.90:
+			head[cc] = true
 		if v.y < 0.08:
 			foot[0 if v.x < 0.0 else 1][cc] = true
-	# slot order = CastLightning.A_*: hand L, hand R, tip, staff middle, torso, feet
-	var sets := [hands[0], hands[1], tip, mid, torso, foot[0], foot[1]]
+	# slot order = CastLightning.A_*: hand L, hand R, tip, staff middle, torso, feet, head
+	var sets := [hands[0], hands[1], tip, mid, torso, foot[0], foot[1], head]
 	cast_anch.resize(nf * CastLightning.A_COUNT)
 	for f in range(nf):
 		for slot in range(CastLightning.A_COUNT):
@@ -1226,6 +1315,17 @@ static func warp(e: Dictionary, p: float) -> float:
 	return p
 
 
+# warp backwards: which phase of the bank shows phase `p` of the clip.
+static func unwarp(e: Dictionary, p: float) -> float:
+	var w = e.get("warp", null)
+	if not (w is Array) or (w as Array).size() < 2:
+		return p
+	var inv := []
+	for q in w:
+		inv.append([q[1], q[0]])
+	return warp({"warp": inv}, p)
+
+
 # THE CALM PRAY (OURS, render only, Settings.pray_motion "calm"). The engine's
 # pray is a six-frame gesture - bow, reach, arms up for frames 2..4, reach - then
 # a bow held 4..23 turns (sim/Idle.gd _pray_hold, sim/Worship.gd sub 3). Turn for
@@ -1360,9 +1460,10 @@ func update(units: Array, frac: float) -> void:
 	var ng := 0
 	var nl := 0
 	var nf := 0
+	var nb := 0
 	var ncast := 0
-	if cast_fx != null and cast_on:
-		cast_fx.begin()
+	if cast_fx != null:
+		cast_fx.begin()        # even with the key off, or a cast in progress would stay on screen
 	sprite_fallbacks = 0
 	_stamp += 1
 	if not hold:
@@ -1680,6 +1781,25 @@ func update(units: Array, frac: float) -> void:
 			_log_buf[j + 10] = fz
 			_log_buf[j + 11] = o.z + rz * ca.x + fz * ca.z
 			nl += 1
+		if book_mm != null and book_rows.has(row):
+			# his basis (right, up, fwd) * scale, times the book's blended matrix
+			var bk: PackedFloat32Array = book_rows[row]
+			var b0 := (ra - row) * 12
+			var b1 := (rb - row) * 12
+			if nb >= _book_cap:
+				_grow_books(nb + 1)
+			var bj := nb * 12
+			for ci in range(4):
+				var bx := lerpf(bk[b0 + ci], bk[b1 + ci], t)
+				var by := lerpf(bk[b0 + 4 + ci], bk[b1 + 4 + ci], t)
+				var bz := lerpf(bk[b0 + 8 + ci], bk[b1 + 8 + ci], t)
+				_book_buf[bj + ci] = (-hd.y * bx + hd.x * bz) * sc
+				_book_buf[bj + 4 + ci] = by * sc
+				_book_buf[bj + 8 + ci] = (-hd.x * bx - hd.y * bz) * sc
+			_book_buf[bj + 3] += o.x
+			_book_buf[bj + 7] += o.y
+			_book_buf[bj + 11] += o.z
+			nb += 1
 		if cast_fx != null and cast_on and row == cast_row and not gh:
 			# the cast clip: lightning rides the blended anchors of this pose
 			var cb := (ra - row) * CastLightning.A_COUNT
@@ -1688,7 +1808,11 @@ func update(units: Array, frac: float) -> void:
 			anc.resize(CastLightning.A_COUNT)
 			for q in range(CastLightning.A_COUNT):
 				anc[q] = cast_anch[cb + q].lerp(cast_anch[cb2 + q], t)
-			cast_fx.add_caster(s.get_instance_id(), _stamp / CastLightning.EPOCH_FRAMES, ph, anc, o, hd, sc)
+			# the lightning keeps the SPRITE's time (its twelve frames), not the clip's
+			var fpos := float(f) + age
+			if forced != null or u.has("model_phase"):
+				fpos = unwarp(use[6], ph) * float(CAST_SPRITE_FRAMES - 1)
+			cast_fx.add_caster(s.get_instance_id(), fpos, anc, o, hd, sc)
 			ncast += 1
 		if flame_mm != null:
 			# One tongue per hand, standing on the hand's blended anchor: the
@@ -1757,6 +1881,11 @@ func update(units: Array, frac: float) -> void:
 		if nl > 0:
 			RenderingServer.multimesh_set_buffer(log_mm.get_rid(), _log_buf)
 		log_mm.visible_instance_count = nl
+	books_drawn = nb
+	if book_mm != null:
+		if nb > 0:
+			RenderingServer.multimesh_set_buffer(book_mm.get_rid(), _book_buf)
+		book_mm.visible_instance_count = nb
 	cast_casters = ncast
 	if cast_fx != null:
 		cast_fx.finish()
@@ -2047,6 +2176,9 @@ func release() -> void:
 	flames_drawn = 0
 	if flame_mm != null:
 		flame_mm.visible_instance_count = 0
+	books_drawn = 0
+	if book_mm != null:
+		book_mm.visible_instance_count = 0
 	if cast_fx != null:
 		cast_fx.begin()
 		cast_fx.finish()

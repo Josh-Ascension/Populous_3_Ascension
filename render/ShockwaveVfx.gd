@@ -67,6 +67,7 @@ static func prewarm_shockwave(parent: Node, at: Vector3) -> void:
 	n.set("warm_at", at)
 	parent.add_child(n)
 	n.call("slam", null, at, 1.0, 0.0, 0.0)
+	hush_particles(n)
 	var tm := parent.get_tree().create_timer(0.7)
 	tm.timeout.connect(func():
 		if is_instance_valid(n):

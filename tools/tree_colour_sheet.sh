@@ -8,7 +8,7 @@ case "$OUT" in /*) ;; *) OUT="$PWD/$OUT" ;; esac
 RES="${POP_SHOT_RES:-1920x1080}"
 source "$(dirname "${BASH_SOURCE[0]}")/engine_errors.sh"
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}"
+GODOT="${GODOT:-$("$(dirname "${BASH_SOURCE[0]}")/godot_bin.sh")}"
 rm -f "$OUT"
 LOG="$(mktemp "${TMPDIR:-/tmp}/treecol.XXXXXX")"
 GODOT="$GODOT" "$(dirname "${BASH_SOURCE[0]}")/godot_window.sh" "$LOG" \

@@ -11,7 +11,7 @@
 # So this check deliberately renders AWAY from 720p.
 set -euo pipefail
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}"
+GODOT="${GODOT:-$("$(dirname "${BASH_SOURCE[0]}")/godot_bin.sh")}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 

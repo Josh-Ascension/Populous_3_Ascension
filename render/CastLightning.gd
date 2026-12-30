@@ -1,28 +1,37 @@
-extends MeshInstance3D
+extends MultiMeshInstance3D
 #
 # THE SHAMAN'S CAST LIGHTNING (OURS; Settings.cast_lightning, the Effects page).
-# The original paints purple lightning into the cast sprites (S_ANIM_FSHAMEN_CAST,
-# banks 65-68 per tribe): arcs off both hands, along the staff and down the legs,
-# redrawn every frame. The 3D shaman hides the sprite, so this puts them back as
-# geometry: one mesh per renderer, rebuilt only while somebody casts.
+# The original paints purple lightning into one animation, S_ANIM_FSHAMEN_CAST /
+# S_ANIM_SHAMEN_LEVITATE (banks 65-68 per tribe: every spell, and the rebirth
+# rite). It is a small story over its twelve frames, not a constant crackle:
+#   1      a spit from the free hand
+#   2-3    a ball in the free hand and a long arc looping from it to the ground;
+#          a spark on the staff's tip
+#   3-4    the staff arcs over to her face, which lights up; the first foot earths
+#   5-6    lightning climbs the staff; the other leg earths; the ball is at its biggest
+#   7-9    small arcs off the staff's tip, dying out
+#   10-11  nothing
+# This file plays that story round the 3D model, which hides the sprite.
 #
-# UnitModels finds the anchors (hands, staff, torso, feet) as rest-pose vertex
-# clusters and tracks them through the baked cast rows; this file owns the arc
-# shapes and the mesh. Every EPOCH_FRAMES drawn frames each caster rolls a new
-# set of jagged arcs (offsets relative to the anchors, so they ride the moving
-# hands), which is the flicker.
+# UnitModels hands over the sprite's own frame clock (`fpos`, 0..12) and the
+# anchors of the current pose (hands, staff, head, feet). Each piece is ONE
+# MultiMesh instance: its ends, bow, width and seed. render/cast_lightning.gdshader
+# bends, forks and flickers it, so a caster costs a few dozen numbers a frame.
+# The clock is the frame clock alone, so a paused game holds the arcs still.
 
 const SHADER = preload("res://render/cast_lightning.gdshader")
+const VfxLights = preload("res://render/VfxLights.gd")
 
-const EPOCH_FRAMES := 3
-# authored as sRGB (the screen colours) and converted: ALBEDO is linear
-const HALO := Color(0.50, 0.12, 0.80, 0.42)
-const MID := Color(0.75, 0.31, 0.88, 0.97)
-const CORE := Color(1.0, 0.82, 1.0, 1.0)
-# half widths in model units (x the person's scale)
-const W_HALO := 0.040
-const W_MID := 0.020
-const W_CORE := 0.008
+const STRIDE := 20                 # 12 transform + 4 colour + 4 custom
+const SEGMENTS := 24               # the shader's kinks sit on 6, 12 and 24 nodes
+const FRAME_S := 0.0833            # one sprite frame = one game turn
+const LAST_FRAME := 9.2            # nothing is drawn from here on (the pose is held 10)
+
+# widths in model units (x the person's scale)
+const W_CORE := 0.0095
+const LIGHT := Color(0.72, 0.34, 0.86)
+const LIGHT_RADIUS := 2.2          # cells
+const LIGHT_PEAK := 0.8
 
 # anchor slots
 const A_HAND_L := 0
@@ -32,226 +41,249 @@ const A_STAFF := 3
 const A_TORSO := 4
 const A_FOOT_L := 5
 const A_FOOT_R := 6
-const A_COUNT := 7
-# per slot: arcs per epoch at full intensity
-const ARCS := [2, 2, 2, 2, 1, 1, 1]
+const A_HEAD := 7
+const A_COUNT := 8
 
-var _mesh := ArrayMesh.new()
-var _arrays := []
-var _state := {}            # person id -> [epoch, arcs]
-var _used := {}
+const KIND_ARC := 0.0
+const KIND_GLOW := 1.0
+const SPARKS := 7
+
 var shown := false
 var arcs_drawn := 0
-var _verts := PackedVector3Array()
-var _norms := PackedVector3Array()
-var _uvs := PackedVector2Array()
-var _uv2s := PackedVector2Array()
-var _cols := PackedColorArray()
-var _idx := PackedInt32Array()
-var _nv := 0
-var _ni := 0
+var _state := {}                   # person id -> [last fpos, casts so far, light id]
+var _used := {}
+var _buf := PackedFloat32Array()
+var _cap := 0
+var _n := 0
+# the caster in hand: his placement (as UnitModels' instance transform) and clock
+var _o := Vector3.ZERO
+var _r := Vector3.RIGHT
+var _f := Vector3.BACK
+var _sc := 1.0
+var _t := 0.0
 
 
 func _init() -> void:
 	name = "CastLightning"
-	mesh = _mesh
 	var m := ShaderMaterial.new()
 	m.shader = SHADER
 	material_override = m
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	custom_aabb = AABB(Vector3(-400, -100, -400), Vector3(800, 200, 800))
+	multimesh = MultiMesh.new()
+	multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	multimesh.use_colors = true
+	multimesh.use_custom_data = true
+	multimesh.mesh = _strip()
+	multimesh.custom_aabb = AABB(Vector3(-400, -100, -400), Vector3(800, 200, 800))
 	visible = false
 
 
-# The envelope over the cast clip's phase: crackle ramps in as the arms rise,
-# holds through the release, and dies away at the end (the original's arcs are
-# sparse in the first frames, full mid-cast and gone by the last).
-static func envelope(ph: float) -> float:
-	return clampf(minf(ph / 0.25, (1.0 - ph) / 0.2) , 0.0, 1.0) * 0.8 + 0.2 * clampf(minf(ph / 0.1, (1.0 - ph) / 0.05), 0.0, 1.0)
+# UV.x runs along the strip, UV.y is the side (-1 / +1); the shader places it.
+static func _strip() -> ArrayMesh:
+	var v := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var ix := PackedInt32Array()
+	for i in range(SEGMENTS + 1):
+		for side in [-1.0, 1.0]:
+			v.append(Vector3(float(i) / SEGMENTS, side, 0.0))
+			uv.append(Vector2(float(i) / SEGMENTS, side))
+		if i < SEGMENTS:
+			var a := i * 2
+			ix.append_array([a, a + 1, a + 2, a + 1, a + 3, a + 2])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_TEX_UV] = uv
+	arr[Mesh.ARRAY_INDEX] = ix
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return m
 
 
-# A new set of arcs for one caster: each an Array of Vector3 offsets (model
-# units, relative to its start), the start's anchor pair and blend.
-static func roll_arcs(rng: RandomNumberGenerator, intensity: float) -> Array:
-	var arcs := []
-	for slot in range(A_COUNT):
-		for k in range(int(ARCS[slot])):
-			if rng.randf() > intensity:
-				continue
-			var a1 := slot
-			var t := 0.0
-			if slot == A_STAFF:
-				a1 = A_TIP                 # along the staff: anywhere from its middle to its tip
-				t = rng.randf()
-			var dir := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.6, 1.0), rng.randf_range(-1, 1)).normalized()
-			if slot == A_FOOT_L or slot == A_FOOT_R:
-				dir = Vector3(rng.randf_range(-1, 1), rng.randf_range(0.2, 1.0), rng.randf_range(-1, 1)).normalized()
-			var n := 5 + rng.randi() % 3
-			var step := rng.randf_range(0.045, 0.075)
-			var pts := PackedVector3Array()
-			var p := Vector3.ZERO
-			pts.append(p)
-			var fork_at := -1
-			if rng.randf() < 0.4:
-				fork_at = 2 + rng.randi() % 2
-			var fork := PackedVector3Array()
-			for i in range(n):
-				var jit := Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * step * 0.9
-				dir = (dir + jit * 0.8).normalized()
-				p += dir * step + jit * 0.5
-				pts.append(p)
-				if i == fork_at:
-					var fd := (dir + Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1))).normalized()
-					var fp := p
-					fork.append(fp)
-					for j in range(3):
-						var fj := Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * step * 0.8
-						fd = (fd + fj).normalized()
-						fp += fd * step * 0.8
-						fork.append(fp)
-			arcs.append({"a0": slot, "a1": a1, "t": t, "pts": pts, "fork": fork})
-	return arcs
+# 0 before a, up to 1 at b, 1 until c, back to 0 at d (sprite frames).
+static func window(x: float, a: float, b: float, c: float, d: float) -> float:
+	return smoothstep(a, b, x) * (1.0 - smoothstep(c, d, x))
+
+
+# The whole effect's strength over the sprite's frames. The shape is the
+# original's own: its frames hold 0, 15, 84, 88, 97, 94, 95, 75, 41, 11, 0, 0
+# purple pixels (bank 65, facing the viewer).
+static func envelope(fpos: float) -> float:
+	return window(fpos, 0.6, 2.2, 6.4, LAST_FRAME)
 
 
 func begin() -> void:
-	_nv = 0
-	_ni = 0
+	_n = 0
 	arcs_drawn = 0
 	_used = {}
-	arcs_drawn = 0
 
 
-# One caster. anchors: A_COUNT model-space points at this pose. o / hd / sc:
-# the person's placement exactly as UnitModels' instance transform.
-func add_caster(pid: int, epoch: int, ph: float, anchors: PackedVector3Array, o: Vector3, hd: Vector2, sc: float) -> void:
-	var inten := envelope(ph)
-	if inten <= 0.01:
-		return
+# One caster. `fpos`: the sprite's frame clock. `anchors`: A_COUNT model-space
+# points at this pose. o / hd / sc: his placement exactly as UnitModels'
+# instance transform.
+func add_caster(pid: int, fpos: float, anchors: PackedVector3Array, o: Vector3, hd: Vector2, sc: float) -> void:
 	var st = _state.get(pid)
-	if st == null or int(st[0]) != epoch:
-		var rng := RandomNumberGenerator.new()
-		rng.seed = pid * 7919 + epoch * 104729
-		st = [epoch, roll_arcs(rng, inten)]
+	if st == null:
+		st = [fpos, 0, -1]
+	elif fpos < float(st[0]) - 1.0:
+		st[1] = int(st[1]) + 1             # the clock went back: another cast
+	st[0] = fpos
 	_used[pid] = st
-	var rx := -hd.y * sc
-	var rz := -hd.x * sc
-	var fx := hd.x * sc
-	var fz := -hd.y * sc
-	for arc in st[1]:
-		var s: Vector3 = (anchors[int(arc["a0"])] as Vector3).lerp(anchors[int(arc["a1"])], float(arc["t"]))
-		_ribbon(arc["pts"], s, o, rx, rz, fx, fz, sc, inten)
-		if not (arc["fork"] as PackedVector3Array).is_empty():
-			_ribbon(arc["fork"], s, o, rx, rz, fx, fz, sc, inten * 0.8)
-		arcs_drawn += 1
-	# a soft glow on each hand and on the staff tip
-	for g in [A_HAND_L, A_HAND_R, A_TIP]:
-		var q: Vector3 = anchors[g]
-		_glow(_w(q, o, rx, rz, fx, fz, sc), 0.07 * sc, inten)
-
-
-static func _w(p: Vector3, o: Vector3, rx: float, rz: float, fx: float, fz: float, sc: float) -> Vector3:
-	return Vector3(o.x + rx * p.x + fx * p.z, o.y + sc * p.y, o.z + rz * p.x + fz * p.z)
-
-
-func _ribbon(pts: PackedVector3Array, start: Vector3, o: Vector3, rx: float, rz: float, fx: float, fz: float, sc: float, inten: float) -> void:
-	var n := pts.size()
-	if n < 2:
+	var env := envelope(fpos)
+	if env <= 0.004:
 		return
-	# world points and tangents once, then the three layers write into
-	# pre-sized arrays by index (appending was the cost).
-	var wp := PackedVector3Array()
-	wp.resize(n)
-	for i in range(n):
-		var q := start + pts[i]
-		wp[i] = Vector3(o.x + rx * q.x + fx * q.z, o.y + sc * q.y, o.z + rz * q.x + fz * q.z)
-	var v0 := _nv
-	var i0 := _ni
-	_ensure(v0 + n * 2, i0 + (n - 1) * 6)
-	# ONE ribbon per arc: the shader grades halo -> body -> white core across its width
-	for layer in 1:
-		var col := Color(1.0, 1.0, 1.0, inten)
-		var hw: float = W_HALO * sc
-		var base := _nv
-		for i in range(n):
-			var tan_ := wp[mini(i + 1, n - 1)] - wp[maxi(i - 1, 0)]
-			# taper toward the far end so it reads as a bolt dying out
-			var w := hw * (1.0 - 0.7 * float(i) / float(n - 1))
-			var k := base + i * 2
-			_verts[k] = wp[i]
-			_verts[k + 1] = wp[i]
-			_norms[k] = tan_
-			_norms[k + 1] = tan_
-			_uvs[k] = Vector2(0.0, -1.0)
-			_uvs[k + 1] = Vector2(0.0, 1.0)
-			_uv2s[k] = Vector2(0.0, w)
-			_uv2s[k + 1] = Vector2(0.0, w)
-			_cols[k] = col
-			_cols[k + 1] = col
-		for i in range(n - 1):
-			var a := base + i * 2
-			var j := _ni
-			_idx[j] = a
-			_idx[j + 1] = a + 1
-			_idx[j + 2] = a + 2
-			_idx[j + 3] = a + 1
-			_idx[j + 4] = a + 3
-			_idx[j + 5] = a + 2
-			_ni += 6
-		_nv += n * 2
+	_o = o
+	_sc = sc
+	_r = Vector3(-hd.y, 0.0, -hd.x) * sc
+	_f = Vector3(hd.x, 0.0, -hd.y) * sc
+	_t = fpos * FRAME_S
+	var seed_ := fposmod(float(posmod(pid, 977)) * 0.6180340 + float(st[1]) * 0.3819660, 1.0)
+
+	# which hand holds the staff, and which way is out from her on each side
+	var tip := anchors[A_TIP]
+	var torso := anchors[A_TORSO]
+	var left_staff := anchors[A_HAND_L].distance_squared_to(anchors[A_STAFF]) \
+		< anchors[A_HAND_R].distance_squared_to(anchors[A_STAFF])
+	var grip := anchors[A_HAND_L if left_staff else A_HAND_R]
+	var free := anchors[A_HAND_R if left_staff else A_HAND_L]
+	var free_foot := anchors[A_FOOT_R if left_staff else A_FOOT_L]
+	var staff_foot := anchors[A_FOOT_L if left_staff else A_FOOT_R]
+	var out := Vector3(1.0 if free.x > torso.x else -1.0, 0.0, 0.0)
+	var up := Vector3.UP
+	var fwd := Vector3.BACK                # the model faces +Z
+	var face := anchors[A_HEAD] + fwd * 0.09
+
+	# 1: the spit from the free hand
+	_arc(free, free + out * 0.13 - up * 0.15, out * 0.03, 0.8, 0.16, window(fpos, 0.6, 1.1, 1.6, 2.4),
+		seed_, true, fpos - 0.6)
+	# 2-3: the long loop from the free hand to the ground
+	var earth := Vector3(free.x, 0.01, free.z) + out * 0.02 + fwd * 0.05
+	_arc(free, earth, out * 0.20 + fwd * 0.04, 1.15, 0.13, window(fpos, 1.5, 2.1, 3.4, 4.6),
+		seed_ + 0.13, false, (fpos - 1.5) * 1.3, 2)
+	# 3-4: the tail of it runs in from the ground to her foot, and the foot earths
+	_arc(free_foot + up * 0.05, Vector3(free_foot.x, 0.01, free_foot.z) + out * 0.26 + fwd * 0.06,
+		up * 0.03, 1.15, 0.17, window(fpos, 2.9, 3.5, 4.6, 5.8), seed_ + 0.29, true, (fpos - 2.9) * 1.3, 1)
+	# 3-4: the staff's tip over to her face
+	_arc(tip, face + up * 0.03, up * 0.09 + fwd * 0.05, 0.95, 0.15, window(fpos, 2.4, 3.0, 4.6, 5.7),
+		seed_ + 0.41, false, (fpos - 2.4) * 1.4, 1)
+	# 4-7: it climbs the staff, on past the tip
+	_arc(grip, tip + up * 0.24 - out * 0.16, -out * 0.13, 1.35, 0.13, window(fpos, 4.2, 4.9, 6.4, 7.7),
+		seed_ + 0.53, true, (fpos - 4.2) * 1.3, 2)
+	# 5-7: the other leg earths
+	_arc(staff_foot + up * 0.20, Vector3(staff_foot.x, 0.01, staff_foot.z) - out * 0.22 + fwd * 0.05,
+		-out * 0.06, 1.15, 0.16, window(fpos, 4.6, 5.2, 6.4, 7.5), seed_ + 0.67, true, (fpos - 4.6) * 1.3, 1)
+	# 7-9: small arcs off the tip, dying out
+	_arc(tip, tip - out * 0.24 - up * 0.20, -out * 0.11 + up * 0.05, 1.1, 0.18, window(fpos, 6.6, 7.2, 7.9, LAST_FRAME),
+		seed_ + 0.79, true, (fpos - 6.6) * 1.3)
+	# the ball in the free hand: a glow and a few short threads that wander round it
+	var ball := window(fpos, 0.8, 2.2, 6.4, 8.4) * lerpf(0.7, 1.0, smoothstep(2.0, 5.8, fpos))
+	_glow(free, 0.12, ball, seed_ + 0.05)
+	for k in range(3):
+		var a := TAU * (seed_ * 3.0 + float(k) / 3.0) + _t * (5.0 - 3.0 * float(k))
+		var dir := out * (0.5 + 0.5 * cos(a)) + up * sin(a) + fwd * 0.6 * sin(a * 0.7 + 1.3 * float(k))
+		_arc(free, free + dir * 0.115, up * 0.02, 0.6, 0.24, ball * 0.8, seed_ + 0.07 + 0.11 * float(k), true, 1.0)
+	# the staff's tip, and the light on her face
+	_glow(tip, 0.075, window(fpos, 1.5, 2.3, 7.0, LAST_FRAME) * 0.75, seed_ + 0.23)
+	_glow(face, 0.13, window(fpos, 2.2, 3.4, 6.0, 8.2) * 0.38, seed_ + 0.37)
+	# sparks that drop off the hand and the tip
+	for k in range(SPARKS):
+		var age := (fpos - 1.6 - 0.85 * float(k)) / 2.6
+		if age <= 0.0 or age >= 1.0:
+			continue
+		var h1 := fposmod(seed_ * 7.13 + float(k) * 0.618, 1.0) * 2.0 - 1.0
+		var h2 := fposmod(seed_ * 3.71 + float(k) * 0.382, 1.0)
+		var from := free if k % 3 != 2 else tip
+		var vel := Vector3(h1 * 0.16, 0.05 + 0.10 * h2, 0.12 * (h2 * 2.0 - 1.0))
+		_glow(from + vel * age - up * 0.30 * age * age, 0.014, (1.0 - age) * minf(age * 6.0, 1.0), seed_ + 0.1 * float(k))
+
+	# her own purple light on the ground, on herself and on whoever stands near
+	var g := VfxLights.grid_of(o)
+	st[2] = VfxLights.track(int(st[2]), g.x, g.y, LIGHT, LIGHT_RADIUS, LIGHT_PEAK * env, 0.05, 0.8, 0.35)
 
 
-func _glow(p: Vector3, r: float, inten: float) -> void:
-	_ensure(_nv + 4, _ni + 6)
-	var base := _nv
-	var col := Color(0.62, 0.20, 0.95, 0.55 * inten)
-	var cs := [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]
-	for q in range(4):
-		_verts[base + q] = p
-		_norms[base + q] = Vector3.RIGHT
-		_uvs[base + q] = cs[q]
-		_uv2s[base + q] = Vector2(1.0, r)
-		_cols[base + q] = col
-	var j := _ni
-	_idx[j] = base
-	_idx[j + 1] = base + 1
-	_idx[j + 2] = base + 2
-	_idx[j + 3] = base
-	_idx[j + 4] = base + 2
-	_idx[j + 5] = base + 3
-	_ni += 6
-	_nv += 4
+func _w(p: Vector3) -> Vector3:
+	return _o + _r * p.x + Vector3(0.0, _sc * p.y, 0.0) + _f * p.z
 
 
-func _ensure(nv: int, ni: int) -> void:
-	if nv > _verts.size():
-		var cap := maxi(nv, _verts.size() * 2)
-		_verts.resize(cap)
-		_norms.resize(cap)
-		_uvs.resize(cap)
-		_uv2s.resize(cap)
-		_cols.resize(cap)
-	if ni > _idx.size():
-		_idx.resize(maxi(ni, _idx.size() * 2))
+# A bolt from p0 to p1 (model space), bent by `bow` at its middle. `width` x the
+# core width; `jag`: kink size as a share of its length; `open`: the far end is
+# loose and frays out (else it is pinned to p1). `reach` 0..1: how far along it
+# has struck. `forks`: side branches, which the shader hangs on the same path.
+func _arc(p0: Vector3, p1: Vector3, bow: Vector3, width: float, jag: float, strength: float,
+		seed_: float, open: bool, reach: float, forks := 0) -> void:
+	if strength <= 0.01:
+		return
+	var a := _w(p0)
+	var b := _w(p1)
+	var c := _r * bow.x + Vector3(0.0, _sc * bow.y, 0.0) + _f * bow.z
+	var s := fposmod(seed_, 1.0)
+	var rate := 9.0 + 5.0 * fposmod(s * 5.7, 1.0)       # strikes a second: no two arcs in step
+	var end := 1.0 if open else 0.0
+	reach = clampf(reach, 0.0, 1.0)
+	_put(a, b, c, width * W_CORE * _sc, jag, 0.0, strength, s, end, KIND_ARC, rate, 0.0, reach)
+	arcs_drawn += 1
+	for k in range(forks):
+		var at := 0.30 + 0.32 * float(k) + 0.12 * s
+		if reach > at:
+			_put(a, b, c, width * 0.7 * W_CORE * _sc, jag, at, strength * 0.75, s, end, KIND_ARC, rate,
+				0.26 + 0.12 * fposmod(s * 3.3 + 0.4 * float(k), 1.0), smoothstep(at, 1.0, reach))
 
 
-# Push the built geometry (or hide the node when nobody cast).
+func _glow(p: Vector3, radius: float, strength: float, seed_: float) -> void:
+	if strength <= 0.01:
+		return
+	var q := _w(p)
+	_put(q, q, Vector3.ZERO, radius * _sc, 0.0, 0.0, strength, fposmod(seed_, 1.0), 0.0, KIND_GLOW, 13.0, 0.0, 1.0)
+
+
+# One instance. The transform is not a transform: its columns are the bow,
+# (width, jag, fork position), the far end and the near end.
+func _put(a: Vector3, b: Vector3, bow: Vector3, width: float, jag: float, fork_at: float, strength: float,
+		seed_: float, open: float, kind: float, rate: float, fork_len: float, reach: float) -> void:
+	if _n >= _cap:
+		_cap = maxi(48, _cap * 2)
+		_buf.resize(_cap * STRIDE)
+	var i := _n * STRIDE
+	_buf[i] = bow.x
+	_buf[i + 1] = width
+	_buf[i + 2] = b.x
+	_buf[i + 3] = a.x
+	_buf[i + 4] = bow.y
+	_buf[i + 5] = jag
+	_buf[i + 6] = b.y
+	_buf[i + 7] = a.y
+	_buf[i + 8] = bow.z
+	_buf[i + 9] = fork_at
+	_buf[i + 10] = b.z
+	_buf[i + 11] = a.z
+	_buf[i + 12] = strength
+	_buf[i + 13] = seed_
+	_buf[i + 14] = open
+	_buf[i + 15] = kind
+	_buf[i + 16] = _t
+	_buf[i + 17] = rate
+	_buf[i + 18] = fork_len
+	_buf[i + 19] = reach
+	_n += 1
+
+
+# Push what was built (or hide the node when nobody cast).
 func finish() -> void:
 	_state = _used
-	if _nv == 0:
+	if _n == 0:
 		if shown:
-			_mesh.clear_surfaces()
+			multimesh.visible_instance_count = 0
 			visible = false
 			shown = false
 		return
-	_mesh.clear_surfaces()
-	_arrays.resize(Mesh.ARRAY_MAX)
-	# the arrays keep their capacity; the mesh gets exactly the written part
-	_arrays[Mesh.ARRAY_VERTEX] = _verts.slice(0, _nv)
-	_arrays[Mesh.ARRAY_NORMAL] = _norms.slice(0, _nv)
-	_arrays[Mesh.ARRAY_TEX_UV] = _uvs.slice(0, _nv)
-	_arrays[Mesh.ARRAY_TEX_UV2] = _uv2s.slice(0, _nv)
-	_arrays[Mesh.ARRAY_COLOR] = _cols.slice(0, _nv)
-	_arrays[Mesh.ARRAY_INDEX] = _idx.slice(0, _ni)
-	_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, _arrays)
+	if multimesh.instance_count != _cap:
+		multimesh.instance_count = _cap
+	RenderingServer.multimesh_set_buffer(multimesh.get_rid(), _buf)
+	multimesh.visible_instance_count = _n
 	visible = true
 	shown = true
+
+
+# The floats of the instances in use (a test compares two frames by them).
+func written() -> PackedFloat32Array:
+	return _buf.slice(0, _n * STRIDE)

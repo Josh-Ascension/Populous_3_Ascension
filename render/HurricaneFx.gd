@@ -23,6 +23,7 @@ extends Node3D
 #                 (render/hurricane_particles.gdshader);
 #   the gloom   - while the camera is under the storm the whole 3D view darkens
 #                 and greys (Environment adjustments; the UI is untouched);
+#   wind        - WIND_N Trail3D streaks circling the eye (Settings.spell_trails);
 #   lightning   - a bolt from the deck to the ground and a flash of the whole
 #                 scene on every sim thunder event.
 #
@@ -47,7 +48,16 @@ const STORM := preload("res://render/hurricane_storm.gdshader")
 const CURTAIN := preload("res://render/hurricane_curtain.gdshader")
 const NOISE_PNG := "res://ascension_data/vfx/hurricane_noise.png"
 const SpellCloud = preload("res://render/SpellCloud.gd")
+const CloudVolume = preload("res://render/CloudVolume.gd")
 const GradeDirector = preload("res://render/GradeDirector.gd")
+const SpellTrail = preload("res://render/vfx/SpellTrail.gd")
+const AscShade = preload("res://render/AscShade.gd")
+
+# WIND STREAKS (Settings.spell_trails): thin pale lines swept round the eye, so
+# the storm's turning reads. Not in the calm mode.
+const WIND_N := 30
+const WIND_LEN := 3.8        # wu of path each streak shows
+const WIND_SPEED := 8.0      # wu/s along the circle at full strength
 
 const R_EYE := 1.25        # wu = cells: sim R_EYE / 512
 const R_WALL := 3.0        # sim R_WALL / 512
@@ -58,12 +68,14 @@ const DECK2_H := 5.0
 # The VOLUME look (Settings.hurricane_clouds = volume): the cloud's floor and the
 # eyewall's top. The floor stands above any land the game can make (4 wu).
 const VOL_H0 := 4.3
-const VOL_H1 := 5.7
+const VOL_H1 := 6.7
 const VOL_R := 10.0         # the drum: the trailing rim reaches past the wind's edge
-# HOW SOLID THE CLOUD LOOKS, 0..1: the opacity of its brightest crests; hollows and
-# the middle of the disc get as little as a seventh of it. The one number to tune
-# so that play under the storm can be followed.
-const CLOUD_OPACITY := 0.46
+# HOW SOLID THE CLOUD LOOKS, 0..1. LOW is for rays that run along or up into it:
+# a thick dark roof across the top of the view, with nothing to follow behind it.
+# CLOUD_OPACITY is for looking down through it at the people: the opacity of its
+# crests, with hollows and the middle of the disc as little as a seventh of it.
+const CLOUD_OPACITY := 0.50
+const CLOUD_OPACITY_LOW := 0.97
 const CURTAIN_OPACITY := 0.35
 const VOL_RAIN_N := 0.75    # share of the rain and debris particles it draws: the curtain
 const VOL_DEBRIS_N := 0.55  # carries the mass of the rain, and debris is an accent
@@ -144,6 +156,7 @@ static func make_calm(radius: float, cloud_r: float) -> Node3D:
 static func set_environment(env: Environment) -> void:
 	_env = env
 	_env_saved.clear()
+	AscShade.push_murk(FOG_COL, 1.0, 0.0)   # a level left mid-storm leaves none behind
 
 
 func _ready() -> void:
@@ -414,8 +427,12 @@ func _add_vol_mesh(mesh: Mesh, sh: Shader, prio: int, hidden: bool) -> ShaderMat
 func _add_volume(hide_deck: bool, hide_wall: bool) -> void:
 	var d := _add_vol_mesh(_drum(VOL_R, VOL_H0, VOL_H1, 1, 48), STORM, 3, hide_deck)
 	for k: Array in [["r_wall", r_wall], ["r_out", r_out], ["r_drum", VOL_R],
-			["h0", VOL_H0], ["h1", VOL_H1], ["opacity", CLOUD_OPACITY]]:
+			["h0", VOL_H0], ["h1", VOL_H1], ["opacity", CLOUD_OPACITY],
+			["opacity_low", CLOUD_OPACITY_LOW]]:
 		d.set_shader_parameter(k[0], k[1])
+	var billows := CloudVolume.textures()
+	if not billows.is_empty():
+		d.set_shader_parameter("vol_detail", billows[1])
 	# The rain shaft under the eyewall.
 	var m := _add_vol_mesh(_tube(6, 48), CURTAIN, 0, hide_wall)
 	m.set_shader_parameter("opacity", CURTAIN_OPACITY)
@@ -462,6 +479,13 @@ func set_ground(alt: Callable) -> void:
 	_hmap_origin = Vector2(float(c0x) - cx, float(c0y) - cy)
 
 
+# How high (wu above the sea) the Hurricane's lightning leaves its cloud: just
+# inside the floor of the volume look's. 0 = another look, whose bolts are the
+# ribbons below and whose real strikes bring a cloud each.
+static func bolt_deck() -> float:
+	return VOL_H0 + 0.35 if SpellCloud.enabled and _is_volume(SpellCloud.hurricane_style) else 0.0
+
+
 # Thunder at grid point (fx, fy): a bolt from the clouds and a flash.
 func strike(fx: float, fy: float, ground_h: float) -> void:
 	_flash = 1.0
@@ -472,6 +496,8 @@ func strike(fx: float, fy: float, ground_h: float) -> void:
 	if not _vmats.is_empty():
 		_vmats[0].set_shader_parameter("flash_pos", Vector3(GlobeMesh.wrap_deltaf(cx, fx),
 			VOL_H0 + 1.0, -GlobeMesh.wrap_deltaf(cy, fy)))
+	if bolt_deck() > 0.0 and not calm:
+		return          # Main hangs the Lightning's own bolt from the cloud
 	var d := Vector2(GlobeMesh.wrap_deltaf(cx, fx), GlobeMesh.wrap_deltaf(cy, fy))
 	# From above the upper deck (or well above a hilltop that reaches it).
 	var top := Vector3(d.x, maxf(DECK2_H + 2.0, ground_h + 4.0), -d.y)
@@ -565,6 +591,81 @@ func dissolve() -> void:
 	_dying = true
 
 
+# --- wind streaks ------------------------------------------------------------
+var _wind: Array = []       # {t: Trail3D, a, r, h, life, age, speed}
+var _wind_mat: ShaderMaterial = null
+var _wind_rng := RandomNumberGenerator.new()
+var _wind_at := Vector3.ZERO
+
+
+func _wind_new(w: Dictionary, spent: float) -> void:
+	w["a"] = _wind_rng.randf() * TAU
+	w["r"] = lerpf(r_wall * 0.8, r_out * 0.85, pow(_wind_rng.randf(), 1.3))
+	w["h"] = _wind_rng.randf_range(0.35, 2.9)
+	w["life"] = _wind_rng.randf_range(1.1, 2.2)
+	w["age"] = spent * float(w["life"])
+	w["speed"] = _wind_rng.randf_range(0.75, 1.25)
+
+
+# Streak `w`'s head, in this node's space: the eye at the origin, angle growing
+# the way the rain turns (hurricane_particles.gdshader), a slow drift inward.
+func _wind_pos(w: Dictionary) -> Vector3:
+	var a: float = w["a"]
+	var r: float = w["r"]
+	var ground := 0.0
+	if _alt.is_valid():
+		ground = maxf(float(_alt.call(int(round(cx + cos(a) * r)), int(round(cy + sin(a) * r)))), 0.0) \
+				/ 1024.0 * 4.0
+	var y: float = w.get("y", ground)
+	y = lerpf(y, ground, 0.15)            # ride over the land without steps
+	w["y"] = y
+	return Vector3(cos(a) * r, y + float(w["h"]), -sin(a) * r)
+
+
+func _drive_wind(delta: float) -> void:
+	if calm or not SpellTrail.enabled:
+		if _wind_mat != null:
+			for w in _wind:
+				(w["t"] as Node).queue_free()
+			_wind.clear()
+			_wind_mat = null
+		return
+	if _wind_mat == null:
+		_wind_mat = SpellTrail.material(Color(0.80, 0.86, 0.95), Color(0.45, 0.52, 0.66), 0.38, 0.8, 2)
+		_wind_mat.set_shader_parameter("head_fade", 0.45)     # no tip: a gust, not a thrown thing
+		_wind_rng.seed = 4211
+		for i in WIND_N:
+			var w := {}
+			_wind_new(w, _wind_rng.randf())
+			var t := SpellTrail.make(self, _wind_mat, _wind_rng.randf_range(0.05, 0.11), WIND_LEN,
+					_wind_pos(w))
+			if t == null:
+				break
+			w["t"] = t
+			_wind.append(w)
+		_wind_at = position
+	# The world was rebased under the storm: the old lines are a map away.
+	var jumped := position.distance_to(_wind_at) > 8.0
+	_wind_at = position
+	for w in _wind:
+		var t: Trail3D = w["t"]
+		w["age"] = float(w["age"]) + delta
+		if float(w["age"]) >= float(w["life"]):
+			_wind_new(w, 0.0)
+			w.erase("y")
+			SpellTrail.jump(t, _wind_pos(w))
+		else:
+			var r: float = w["r"]
+			w["a"] = float(w["a"]) + delta * WIND_SPEED * float(w["speed"]) * maxf(_shown, 0.2) / r
+			w["r"] = maxf(r - delta * 0.6, r_eye)
+			if jumped:
+				SpellTrail.jump(t, _wind_pos(w))
+			else:
+				t.position = _wind_pos(w)
+		var k: float = float(w["age"]) / float(w["life"])
+		t.color = Color(1, 1, 1, _shown * smoothstep(0.0, 0.2, k) * (1.0 - smoothstep(0.65, 1.0, k)))
+
+
 # --- per frame ---------------------------------------------------------------
 func _process(delta: float) -> void:
 	if _dying:
@@ -583,6 +684,7 @@ func _process(delta: float) -> void:
 	_rain.amount_ratio = clampf(_shown * 1.15, 0.0, 1.0) * (VOL_RAIN_N if _vol_on else 1.0)
 	_dust.amount_ratio = clampf(_shown, 0.0, 1.0)
 	_debris.amount_ratio = clampf(_shown * 1.3 - 0.3, 0.0, 1.0) * (VOL_DEBRIS_N if _vol_on else 1.0)
+	_drive_wind(delta)
 	_apply_uniforms()
 	_drive_clouds()
 	for b in _bolts.duplicate():
@@ -700,7 +802,8 @@ func _apply_uniforms() -> void:
 	var fwd := Vector2(f.x, -f.y)
 	var right := Vector2(f.y, f.x)
 	var fl := _flash * (1.0 if fmod(_flash * 9.0, 1.0) > 0.35 else 0.4)
-	for m: ShaderMaterial in _dmats + _cmats + _vmats:
+	var wind_mats: Array = [] if _wind_mat == null else [_wind_mat]
+	for m: ShaderMaterial in _dmats + _cmats + _vmats + wind_mats:
 		m.set_shader_parameter("curve_k", GlobeMesh.curve_k if GlobeMesh.flat else 0.0)
 		m.set_shader_parameter("curve_focus", focus)
 		m.set_shader_parameter("curve_fwd_w", fwd)
@@ -756,6 +859,7 @@ func _grade() -> void:
 		_env.fog_density = FOG_DENSITY * k
 		_env.fog_sky_affect = FOG_SKY * k
 		_env.fog_aerial_perspective = 0.0
+		AscShade.push_murk(FOG_COL, _env.fog_light_energy, _env.fog_density)
 
 
 static func _restore_env() -> void:
@@ -769,3 +873,4 @@ static func _restore_env() -> void:
 	_env.fog_aerial_perspective = float(_env_saved["fog_ae"])
 	_env.fog_light_energy = float(_env_saved["fog_e"])
 	_env_saved = {}
+	AscShade.push_murk(FOG_COL, 1.0, 0.0)

@@ -24,7 +24,7 @@
 # rendering driver CLAUDE.md warns about only matters to screenshots.
 set -euo pipefail
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}"
+GODOT="${GODOT:-$("$(dirname "${BASH_SOURCE[0]}")/godot_bin.sh")}"
 TURNS=2000
 if [ $# -gt 0 ] && [ -z "${1//[0-9]/}" ]; then
 	TURNS="$1"

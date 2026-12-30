@@ -18,7 +18,7 @@
 # has: level, rc, wall_s, outcome, tick, script_errors. Never judge from the exit code.
 set -u
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}"
+GODOT="${GODOT:-$("$(dirname "${BASH_SOURCE[0]}")/godot_bin.sh")}"
 AP_TICKS="${AP_TICKS:-60000}"
 AP_CENSUS="${AP_CENSUS:-3000}"
 AP_TIMEOUT="${AP_TIMEOUT:-3000}"

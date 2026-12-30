@@ -24,10 +24,13 @@ set -euo pipefail
 
 LOG="$1"; shift
 case "$LOG" in /*) ;; *) LOG="$PWD/$LOG" ;; esac
-GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}"
+GODOT="${GODOT:-$("$(dirname "${BASH_SOURCE[0]}")/godot_bin.sh")}"
 
-# Resolve $GODOT to the .app bundle it lives in, if any. The homebrew `godot`
-# is a symlink into /Applications/Godot.app, so this normally finds it.
+# Resolve $GODOT to the .app bundle it lives in, if any. tools/godot_bin.sh
+# answers with a path inside /Applications/Godot 4.8.app, so this finds it.
+# POP_MUTE=1: no sound at all (someone is on a call while this runs).
+[ -z "${POP_MUTE:-}" ] || set -- --audio-driver Dummy "$@"
+
 APP=""
 if [ -z "${POP_SHOT_FOCUS:-}" ] && [ "$(uname)" = "Darwin" ]; then
 	REAL="$(readlink -f "$GODOT" 2>/dev/null || echo "$GODOT")"

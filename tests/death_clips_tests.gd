@@ -199,10 +199,18 @@ func _baked(t) -> void:
 			var lo1 := _row_min_y(f, w, int(e["row"]) + int(e["frames"]) - 1)
 			t.check(absf(lo0) < 0.07, "%s %s: standing on the ground at the start (lowest y %.3f)" % [u, c, lo0])
 			t.check(absf(lo1) < 0.07, "%s %s: lying on the ground at the end (lowest y %.3f)" % [u, c, lo1])
-		# earlier clips are where they were: the deaths come after everything else
+		# earlier clips are where they were: the deaths come after everything but the signature
+		# moves (docs/ascension/units.md), which were appended after the deaths in their turn
+		var signature := ["fire_blast", "book_out", "sermon_read", "sermon_one", "sermon_two", "sword_thrust"]
 		var last_old := 0
+		var deaths_end := 0
+		for c in CLIPS:
+			if clips.has(c):
+				deaths_end = maxi(deaths_end, int(clips[c]["row"]) + int(clips[c]["frames"]))
 		for k in clips:
-			if not CLIPS.has(k):
+			if k in signature:
+				t.check(int(clips[k]["row"]) >= deaths_end, "%s: %s sits after the deaths" % [u, k])
+			elif not CLIPS.has(k):
 				last_old = maxi(last_old, int(clips[k]["row"]) + int(clips[k]["frames"]))
 		var first_new := 1 << 30
 		for c in CLIPS:

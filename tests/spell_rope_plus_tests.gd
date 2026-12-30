@@ -38,7 +38,7 @@ func _key(t) -> void:
 	var spr: Dictionary = LookRows.row_for("sparkle_plus")
 	t.check(not spr.is_empty() and spr["group"] == "Spells", "it has a Spells row on the Ascension page")
 	t.check(not spr.is_empty() and spr["choices"] == Settings.SPARKLE_PLUS_CHOICES, "...offering every extra")
-	t.eq(s.get("spell_shot_vfx"), "motes", "the spell shot's default is unchanged")
+	t.eq(s.get("spell_shot_vfx"), "plume", "the spell shot's default is unchanged")
 	s.apply_preset("faithful")
 	t.eq(s.get("spell_shot_vfx"), "original", "Faithful draws the decoded sparks, so the key is inert there")
 	t.eq(s.get("sparkle_plus"), "off", "...and the preset leaves it off")

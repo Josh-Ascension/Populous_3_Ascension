@@ -3,7 +3,7 @@
  "rig": "firewarrior.glb",
  "vat_width": 2611,
  "rig_vertices": 7734,
- "vat_height": 716,
+ "vat_height": 736,
  "mesh_vertices": 7434,
  "triangles": 3300,
  "source_triangles": 4144,
@@ -408,6 +408,14 @@
    "src": "firewarrior.glb#sm_d_swarm@25-64",
    "fps": 7.384615384615385,
    "travel": 0.3301
+  },
+  "fire_blast": {
+   "row": 716,
+   "frames": 20,
+   "loop": true,
+   "src": "firewarrior.glb#sm_fire_blast@1-61",
+   "fps": 8.0,
+   "travel": 0.0058
   }
  },
  "bounds": [

@@ -20,6 +20,7 @@ extends "res://render/BlastVfx.gd"
 #
 # The root node stays at the world origin; every child carries its own position.
 
+const SimSmoke = preload("res://render/vfx/SimSmoke.gd")
 const GROUND_SHADER := "res://render/vfx/earth_ground.gdshader"
 const TURN_S := 1.0 / 12.0           # one game turn (Main.REINC_TURN_S)
 const CURVE_KEYS := ["curve_k", "curve_focus", "curve_right_w", "curve_fwd_w",
@@ -335,9 +336,17 @@ func dust_cloud(amount: int, ext: Vector2, life: float, size: float, alpha: floa
 	m.damping_min = 0.5
 	m.damping_max = 1.0
 	m.scale_curve = grow_curve(0.45, 1.35)
-	m.color_ramp = _ramp([Color(col, 0.0), Color(col, alpha), Color(col.lightened(0.1), 0.0)],
-			[0.0, 0.25, 1.0])
+	var sim := SimSmoke.on
+	m.color_ramp = _ramp([Color(col, 0.0), Color(col, minf(alpha * (1.5 if sim else 1.0), 0.7)),
+			Color(col.lightened(0.1), 0.0)], [0.0, 0.25, 1.0])
+	if sim:                        # fewer, bigger, each a simulated billow
+		return dust(maxi(4, amount * 2 / 5), life, m, size * 3.0)
 	return cloud(amount, life, m, size)
+
+
+# The simulated kind (SimSmoke.dust), a child of this effect like every cloud here.
+func dust(amount: int, life: float, pm: ParticleProcessMaterial, size: float) -> GPUParticles3D:
+	return SimSmoke.dust(self, amount, life, pm, size)
 
 
 # Soil crumbs and pebbles: small hard dots thrown up and falling back (the

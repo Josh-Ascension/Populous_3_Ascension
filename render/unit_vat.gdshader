@@ -31,6 +31,17 @@ uniform vec3 hull_col[4];              // LINEAR, per tribe
 // ghost shows its own near surface only (as the original's flat translucent
 // sprite does) instead of its back faces and limbs through its chest.
 render_mode unshaded, cull_back, blend_mix, depth_draw_always, world_vertex_coords;
+#elif defined(HQ_LIT)
+// OURS (Settings.quality "high"): the body alone is lit; the hull and the ghosts
+// above keep their own flat colours.
+#define UNIT_LIT
+render_mode cull_back, depth_draw_opaque, world_vertex_coords;
+#include "res://render/hq_light.gdshaderinc"
+const float HQ_UNIT_GAIN = 1.75;
+const float HQ_UNIT_POP = 0.35;
+#ifdef HQ_RAYS
+#include "res://render/sun_rays.gdshaderinc"
+#endif
 #else
 render_mode unshaded, cull_back, depth_draw_opaque, world_vertex_coords;
 #endif
@@ -222,7 +233,17 @@ void fragment() {
 #if defined(ASC_SHADE) || defined(UNIT_RIM)
 	vec3 vv = normalize(CAMERA_POSITION_WORLD - v_asc_wp);
 #endif
-#ifdef ASC_SHADE
+#ifdef UNIT_LIT
+	ALBEDO = tex * (HQ_UNIT_GAIN + HQ_UNIT_POP * unit_pop);
+	NORMAL = normalize((VIEW_MATRIX * vec4(nn, 0.0)).xyz);
+	ROUGHNESS = 0.75;
+	SPECULAR = 0.3;
+#ifdef HQ_RAYS
+	rt_spec = SPECULAR;
+#endif
+	IRRADIANCE = vec4(hq_ambient(nn, 1.0), 1.0);
+	FOG = hq_fog(asc_haze(v_fade) * ASC_UNIT_HAZE * HQ_HAZE, length(VERTEX));
+#elif defined(ASC_SHADE)
 	ALBEDO = asc_shade(tex, nn, vv, normalize(sun_dir), ambient + ASC_UNIT_LIFT
 		+ UNIT_POP_LIFT * unit_pop, sun_scale, v_fade, 0.0, ASC_UNIT_HAZE, 1.0);
 	// The rim: strongest on edges that look up, like light off the sky. It
@@ -243,7 +264,11 @@ void fragment() {
 	}
 #endif
 #ifdef VFX_LIGHTS
+#ifdef UNIT_LIT
+	EMISSION += vfx_apply(ALBEDO, v_vfx) - ALBEDO;
+#else
 	ALBEDO = vfx_apply(ALBEDO, v_vfx);
+#endif
 #endif
 	// OURS: the Blizzard's chill - toward an icy blue (red and green pulled
 	// down, blue kept), with a little frost-white lift on top-facing surfaces.

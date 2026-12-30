@@ -255,9 +255,10 @@ var lightning_stroke := "soft"
 # with a head, launch and arrival flash; "motes" sheds glowing motes and sprays
 # sparks at the arrival; "weave" twists three strands round a fainter core;
 # "sparkle" is the original's spark chain made finer (a small twinkling glint
-# per decoded trail point, a pixel-thin thread, a bright head; no rope).
-const SPELL_SHOT_VFX_CHOICES := ["original", "ribbon", "motes", "weave", "sparkle"]
-var spell_shot_vfx := "motes"
+# per decoded trail point, a pixel-thin thread, a bright head; no rope);
+# "plume", the default, is the Meteor's tapering trail made small.
+const SPELL_SHOT_VFX_CHOICES := ["original", "ribbon", "motes", "weave", "sparkle", "plume"]
+var spell_shot_vfx := "plume"
 # The REINCARNATION RITE's look (OURS, render/vfx/RiteVfx.gd): the shaman's
 # level-start or rebuild rite at her site. Draw only: the cast, the 21 thinks of
 # the flatten, the 32 heads' polar, the stone shots, each stone's arrival turn,
@@ -295,6 +296,12 @@ var death_clips := "varied"
 # no Options row).
 const RITE_ROPE_CHOICES := ["sparkle", "cord"]
 var rite_rope := "sparkle"
+# The light round each stone as it starts to rise, under rite_vfx=ascension:
+# "sparks" the original's pale burst redrawn (the default), "glow" the earlier
+# half-second pool of light, kept to compare against. --gfx rite_marker=...;
+# no Options row, not a look key: rite_vfx gates it.
+const RITE_MARKER_CHOICES := ["glow", "sparks"]
+var rite_marker := "sparks"
 # PROTOTYPES on top of spell_shot_vfx=sparkle (OURS, under review; inert under
 # every other spell-shot look, and the rite's chain never takes them):
 # "glow" HDR cores for the environment glow and a soft fade against the scene,
@@ -331,6 +338,10 @@ var volcano_vfx := "flow"
 # 3D (render/vfx/SimFire.gd, docs/ascension/fire.md); Ascension's since beta 10.
 const BUILDING_FIRE_VFX_CHOICES := ["original", "flames", "blaze", "volume"]
 var building_fire_vfx := "volume"
+# The smoke over a burning building and a ruin, wherever those are ours: "volume"
+# is a simulated column (render/vfx/SimSmoke.gd), "puffs" the older flat puffs.
+# No row (rule 5): nobody would turn it off inside Ascension.
+var fire_smoke := "volume"
 # Burning people: Faithful or Ascension (flames on the body, embers, smoke trail).
 # The old "flames" choice (blaze without the smoke) was dropped 2026-12-06 and
 # a stored "flames" now reads as "blaze".
@@ -373,6 +384,21 @@ var swarm_vfx := "cloud"
 # finishes as the sprite it started as).
 const SPELL_CLOUDS_CHOICES := ["original", "ascension"]
 var spell_clouds := "ascension"
+# The cloud a Lightning bolt falls out of (OURS, no row; docs/ascension/lightning_cloud.md):
+# "volume" = a small thunderhead with real depth, "puffs" = the older heap of flat puffs.
+var bolt_cloud := "volume"
+# QUALITY (OURS; its row sits under the page's master Look row, choose_quality;
+# docs/ascension/high_quality_plan.md).
+# "high" = the Ascension look under real light: the ground, models, people and
+# clutter are lit by Godot's sun with cast shadows, a sky light, ambient occlusion
+# and bounced colour, with every baked shade taken out. "standard" = as before.
+# Never the default: it takes about twice as long to draw.
+const QUALITY_CHOICES := ["standard", "high"]
+var quality := "standard"
+# How High's sun shadows are made (OURS, no row; docs/ascension/ray_tracing.md).
+# "traced" = one ray a pixel on a Mac that can (render/SunRays.gd), shadow maps
+# anywhere else; "maps" = Godot's shadow maps everywhere.
+var sun_shadows := "traced"
 # The Ascension Hurricane's cloud STYLE (only read while spell_clouds is not
 # "original"): "puffs" = the first pass's volumetric cumulus, spread loosely over
 # the original's whole swirl with gaps and thinning toward the rim; "bands" = the
@@ -551,6 +577,10 @@ const SPELL_FLASH_CHOICES := ["rect", "exposure"]
 var ground_scars := "on"
 var lightning_afterimage := "on"
 var spell_peak := "on"
+#   spell_trails   "on": streaks drawn by Godot's Trail3D in the Ascension spells
+#                  (sparks round the falling Meteor and pieces thrown from its
+#                  strike, wind lines round the Hurricane). No row: --gfx only.
+var spell_trails := "on"
 var firestorm_detail := "on"
 # PHASE C (OURS; research_cinematic_spells.md 5.5 and shortlist 8-10). Render-only; Faithful off.
 #   refract_ring   "on": a screen-texture ripple rides the shock ring of Blast,
@@ -775,8 +805,9 @@ var planets := "d3d"
 #             left-click drops to the ground, drag without inertia.
 #   ("d3d_vertex", the hardware shading on unfiltered texels, is retired; a
 #   stored value reads as "d3d".)
-# A look key: `--gfx overview_build=poptb`, the Debug menu's Overview row,
-# the Ascension Options' Interface group. Applies live.
+# A look key with no menu row (always Direct3D for a player since 2026-12-28; a
+# saved value is not read back). `--gfx overview_build=poptb` still reaches the
+# software build's, for checking the decode. Applies live.
 var overview_build := "d3d"
 # The campaign's planet-select screen (the solar system between levels).
 #   "original"  - the decoded screen (ui/PlanetSelect.gd: D3DPopTB.exe's, or
@@ -1272,8 +1303,8 @@ const SMOKE_BLEND_CHOICES := ["d3d", "poptb"]
 var smoke_blend := "d3d"
 # OURS: the two building smokes, each Faithful ("original") or Ascension.
 #   chimney_smoke - the plume an OCCUPIED hut puts out. "original" is the decoded
-#     sprite plume (render/BuildingSmoke.gd); "ascension" thin, wispy puffs that
-#     rise and drift with the wind out of the same chimney point, thicker the
+#     sprite plume (render/BuildingSmoke.gd); "ascension" billows of simulated
+#     smoke that rise and drift with the wind out of the same chimney point, thicker the
 #     fuller the hut (render/vfx/AscSmoke.gd, asc_chimney_smoke.gdshader). Same
 #     trigger either way: an empty hut never smokes.
 #   ruin_smoke - the column over a burnt-out building or a spent flame (the
@@ -1299,6 +1330,15 @@ var ruin_smoke := "ascension"
 # are the sim's (sim/DebrisFlight.gd), the same under both.
 const DEBRIS_STYLE_CHOICES := ["chunks", "original"]
 var debris_style := "chunks"
+# How a building drawn as its Meshy model comes down (render/BuildingCollapse.gd):
+#   "on"  - where a fall was made for it (tools/blender/sim_collapse.py), it breaks
+#     up and falls down in one piece of movement, drawn over the sim's own debris,
+#     which is thrown exactly as before but not shown.
+#   "off" - debris_style alone.
+# Draw-only and live. It needs debris_style "chunks". No row: always on in
+# Ascension.
+const BUILDING_COLLAPSE_CHOICES := ["on", "off"]
+var building_collapse := "on"
 # Which build's MODEL SHADE LAW render/model.gdshader runs on the decoded models
 # (docs/engine/decodes/model_shade_d3d.md):
 #   "d3d"   - D3DPopTB.exe, DECODED and oracle-held (model_shade_d3d): the face
@@ -1407,7 +1447,7 @@ var invert_pan_y := false   # flip W/S map scrolling
 # or Original only; the other variants stay reachable through --gfx. A saved
 # value that is now unlisted (an older pick) moves to the default.
 const SPELL_VFX_DEFAULTS := {"blast_vfx": "particles", "lightning_vfx": "storm",
-	"spell_shot_vfx": "motes", "firestorm_vfx": "skyfire", "volcano_vfx": "flow",
+	"spell_shot_vfx": "plume", "firestorm_vfx": "skyfire", "volcano_vfx": "flow",
 	"tornado_vfx": "storm", "swarm_vfx": "cloud", "spell_clouds": "ascension",
 	"earthquake_vfx": "rift",
 	"erosion_vfx": "torrent", "flatten_vfx": "press", "landbridge_vfx": "earthworks",
@@ -1472,7 +1512,6 @@ func load_or_default() -> void:
 		ground_scatter = cfg.get_value("graphics", "ground_scatter", ground_scatter)
 		for k in GROUND_LOOK_KEYS:
 			set(k, cfg.get_value("graphics", k, get(k)))
-		overview_build = cfg.get_value("graphics", "overview_build", overview_build)
 		planet_screen = cfg.get_value("graphics", "planet_screen", planet_screen)
 		for k in SOLAR_KEYS:
 			var sv = cfg.get_value("graphics", k, get(k))
@@ -1712,7 +1751,6 @@ func save() -> void:
 	cfg.set_value("graphics", "ground_scatter", ground_scatter)
 	for k in GROUND_LOOK_KEYS:
 		cfg.set_value("graphics", k, get(k))
-	cfg.set_value("graphics", "overview_build", overview_build)
 	cfg.set_value("graphics", "planet_screen", planet_screen)
 	for k in SOLAR_KEYS:
 		cfg.set_value("graphics", k, get(k))
@@ -1842,7 +1880,7 @@ const LOOK_FAITHFUL := {
 	"hover_bracket": "fixed", "health_bar_px": "fixed", "hover_rim_px": "fixed",
 	"sky_marquee": "off",
 	"cursor_art": "original",
-	"popup_dissolve": "on", "smoke_blend": "d3d", "chimney_smoke": "original", "ruin_smoke": "original", "debris_style": "original", "model_shade": "d3d", "unit_rim": "off", "unit_outline": "off", "hut_model": "original", "tree_model": "original",
+	"popup_dissolve": "on", "smoke_blend": "d3d", "chimney_smoke": "original", "ruin_smoke": "original", "debris_style": "original", "building_collapse": "off", "model_shade": "d3d", "unit_rim": "off", "unit_outline": "off", "hut_model": "original", "tree_model": "original",
 	"guardpost_model": "original", "tower_lookout": "original", "hut_crest": "meshy", "hut_yard": "none",
 	"unit_model": "original",
 	"monument_model": "original", "talon_model": "original", "boat_model": "original", "balloon_model": "original",
@@ -1864,7 +1902,7 @@ const LOOK_FAITHFUL := {
 	"ground_scatter": "off",
 	"spell_shot_vfx": "original", "sparkle_plus": "off",
 	"firestorm_vfx": "original", "volcano_vfx": "original",
-	"building_fire_vfx": "original", "person_fire_vfx": "original",
+	"building_fire_vfx": "original", "fire_smoke": "puffs", "bolt_cloud": "puffs", "person_fire_vfx": "original",
 	"panel_fire_vfx": "original",
 	"tornado_vfx": "original", "swarm_vfx": "original", "spell_clouds": "original", "hurricane_clouds": "bands", "thunder_clouds": "deck",
 	"earthquake_vfx": "original", "erosion_vfx": "original", "flatten_vfx": "original",
@@ -1881,8 +1919,9 @@ const LOOK_FAITHFUL := {
 	"ground_macro": "off", "ground_edges": "off", "cloud_shadows": "off",
 	"ground_contact": "off", "ground_shade": "engine", "ground_material": "original",
 	"vfx_lights": "off", "camera_impulse": "off", "spell_flash": "rect",
-	"ground_scars": "off", "lightning_afterimage": "off", "spell_peak": "off",
+	"ground_scars": "off", "lightning_afterimage": "off", "spell_peak": "off", "spell_trails": "off",
 	"firestorm_detail": "off", "refract_ring": "off", "vfx_kit": "off", "cast_lightning": "off", "stride_sync": "off", "carry_bundle": "simple", "pray_motion": "turn", "fire_light": "stepped", "smooth_text": "off", "one_sun": "off", "sky_depth": "off", "sea_light": "off", "wind": "off", "unit_pop": "off",
+	"quality": "standard", "sun_shadows": "maps",
 	"ssao": false, "render_cap": "off", "draw_cap": 40, "flyby_smooth": false,
 }
 # The Ascension solar system's sub-looks: key -> choices, Ascension's first.
@@ -2098,34 +2137,59 @@ func look_state() -> String:
 		return "faithful"
 	var d := ascension_defaults()
 	for k in LOOK_FAITHFUL:
-		if get(k) != d.get(k, get(k)):
+		if k != "quality" and get(k) != d.get(k, get(k)):
 			return "custom"
 	return "ascension"
+
+
+# THE OPTIONS QUALITY ROW (Standard / High, under the master Look row): how the
+# Ascension look is lit, whatever the rows below it say. It never makes the look
+# read Custom, and the master row leaves it alone. The Faithful look has no High,
+# so asking for it there brings Ascension back.
+func choose_quality(q: String) -> bool:
+	if not (q in QUALITY_CHOICES) or q == quality:
+		return false
+	if look == "faithful":
+		choose_look("custom" if look_kept_custom() else "ascension")
+	quality = q
+	if look_state() == "custom":
+		look_custom = look_values()
+	return true
+
+
+# The look parked behind Faithful has rows the player moved.
+func look_kept_custom() -> bool:
+	var d := ascension_defaults()
+	for k in look_snapshot:
+		if k != "quality" and look_snapshot[k] != d.get(k, look_snapshot[k]):
+			return true
+	return false
 
 
 # The master row's choice. "custom" is available once a custom look has been
 # stashed (by leaving it for another state); false when it is not.
 func choose_look(state: String) -> bool:
 	var cur := look_state()
+	var q := str(look_snapshot.get("quality", "standard")) if cur == "faithful" else quality
 	if cur == "custom":
 		look_custom = look_values()
-	elif cur == "faithful" and state != "faithful":
-		var d := ascension_defaults()          # the player's own look, parked
-		for k in look_snapshot:
-			if look_snapshot[k] != d.get(k, look_snapshot[k]):
-				look_custom = look_snapshot.duplicate()
-				break
+	elif cur == "faithful" and state != "faithful" and look_kept_custom():
+		look_custom = look_snapshot.duplicate()     # the player's own look, parked
 	match state:
 		"faithful":
 			return set_look("faithful")
 		"ascension":
 			look_snapshot = {}
-			return set_look("ascension")
+			set_look("ascension")
+			quality = q
+			return true
 		"custom":
 			if look_custom.is_empty():
 				return false
 			look_snapshot = look_custom
-			return set_look("ascension")
+			set_look("ascension")
+			quality = q
+			return true
 	return false
 
 
@@ -2176,10 +2240,10 @@ func load_look(cfg: ConfigFile) -> void:
 			if k == "shadows" and not _shadows_saved_ok:
 				continue
 			if k == "hut_crest" or k == "ground_detail" or k == "footprint_grid" \
-					or k == "stride_sync" or k == "terrain_scale" \
+					or k == "stride_sync" or k == "building_collapse" or k == "terrain_scale" \
 					or k == "terrain_detail" or k == "sky_art" or k == "sky_lens" \
 					or k == "hurricane_clouds" or k == "smoke_blend" or k == "pray_motion" or k == "smooth_text" or k == "fire_light" \
-					or k == "panel_count_scale" or k == "one_sun" or k == "sky_depth" or k == "sea_light" or k == "wind" or k == "unit_pop":
+					or k == "panel_count_scale" or k == "fire_smoke" or k == "bolt_cloud" or k == "one_sun" or k == "sky_depth" or k == "sea_light" or k == "wind" or k == "unit_pop" or k == "spell_trails" or k == "sun_shadows" or k == "overview_build":
 				continue   # no longer player choices (2026-11-18): Meshy panels; High
 			if k == "guardpost_model" and not (vals[k] in GUARDPOST_ROW):
 				guardpost_model = "fire_low"
@@ -2208,6 +2272,8 @@ func load_look(cfg: ConfigFile) -> void:
 			# Impact flash (spell_peak) is no longer a choice: always on for the
 			# Ascension spells it touches (Meteor, Sacrifice). --gfx still reaches it.
 			if k == "spell_peak":
+				continue
+			if k == "quality" and not (vals[k] in QUALITY_CHOICES):
 				continue
 			if k == "water_style" and vals[k] == "modern":
 				water_style = "stylised"
@@ -2240,9 +2306,12 @@ func load_look(cfg: ConfigFile) -> void:
 			snap[fk] = "volume"
 	if typeof(snap) == TYPE_DICTIONARY and snap.has("spell_peak"):
 		snap["spell_peak"] = "on"
-	for fixed in ["sky_art", "sky_lens", "hurricane_clouds", "smoke_blend"]:
+	for fixed in ["sky_art", "sky_lens", "hurricane_clouds", "smoke_blend", "spell_trails"]:
 		if typeof(snap) == TYPE_DICTIONARY and snap.has(fixed):
 			snap[fixed] = get(fixed)
+	for d in [snap, look_custom]:
+		if typeof(d) == TYPE_DICTIONARY and d.has("overview_build"):
+			d["overview_build"] = overview_build
 	if cfg.get_value("look", "preset", "ascension") == "faithful" \
 			and typeof(snap) == TYPE_DICTIONARY:
 		look = "ascension"          # so set_look takes no new snapshot
@@ -2300,9 +2369,12 @@ func _apply_gfx_kv(k: String, v: String) -> void:
 		"death_vfx": death_vfx = v if v in DEATH_VFX_CHOICES else "original"
 		"death_clips": death_clips = v if v in DEATH_CLIPS_CHOICES else "varied"
 		"rite_rope": rite_rope = v if v in RITE_ROPE_CHOICES else "sparkle"
+		"rite_marker": rite_marker = v if v in RITE_MARKER_CHOICES else "sparks"
 		"sparkle_plus": sparkle_plus = v if v in SPARKLE_PLUS_CHOICES else "off"
 		"firestorm_vfx": firestorm_vfx = v if v in FIRESTORM_VFX_CHOICES else "original"
 		"volcano_vfx": volcano_vfx = v if v in VOLCANO_VFX_CHOICES else "original"
+		"fire_smoke": fire_smoke = v if v in ["volume", "puffs"] else "puffs"
+		"bolt_cloud": bolt_cloud = v if v in ["volume", "puffs"] else "puffs"
 		"building_fire_vfx": building_fire_vfx = v if v in BUILDING_FIRE_VFX_CHOICES else "original"
 		"person_fire_vfx": person_fire_vfx = "blaze" if v == "flames" else (v if v in PERSON_FIRE_VFX_CHOICES else "original")
 		"panel_fire_vfx": panel_fire_vfx = v if v in PANEL_FIRE_VFX_CHOICES else "original"
@@ -2351,14 +2423,18 @@ func _apply_gfx_kv(k: String, v: String) -> void:
 		"ground_scars": ground_scars = "on" if v in ["on", "1", "true"] else "off"
 		"lightning_afterimage": lightning_afterimage = "on" if v in ["on", "1", "true"] else "off"
 		"spell_peak": spell_peak = "on" if v in ["on", "1", "true"] else "off"
+		"spell_trails": spell_trails = "on" if v in ["on", "1", "true"] else "off"
 		"firestorm_detail": firestorm_detail = "on" if v in ["on", "1", "true"] else "off"
 		"refract_ring": refract_ring = "on" if v in ["on", "1", "true"] else "off"
 		"cast_lightning": cast_lightning = "on" if v in ["on", "1", "true"] else "off"
+		"building_collapse": building_collapse = "on" if v in ["on", "1", "true"] else "off"
 		"stride_sync": stride_sync = "on" if v in ["on", "1", "true"] else "off"
 		"carry_bundle": carry_bundle = "simple" if v in ["simple", "off", "0", "false"] else "meshy"
 		"wind": wind = "on" if v in ["on", "1", "true"] else "off"
 		"unit_pop": unit_pop = "on" if v in ["on", "1", "true"] else "off"
 		"sea_light": sea_light = "on" if v in ["on", "1", "true"] else "off"
+		"quality": quality = v if v in QUALITY_CHOICES else "standard"
+		"sun_shadows": sun_shadows = "traced" if v in ["traced", "on", "1", "true"] else "maps"
 		"one_sun": one_sun = "on" if v in ["on", "1", "true"] else "off"
 		"sky_depth": sky_depth = v if v == "volume" else "on" if v in ["on", "1", "true"] else "off"
 		"smooth_text": smooth_text = "on" if v in ["on", "1", "true"] else "off"

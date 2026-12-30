@@ -29,6 +29,8 @@ func run(t) -> void:
 	_fx_runs_round_trip(t)
 	_stones_round_trip(t)
 	_orphans_rise_without_a_rite(t)
+	_flames_round_trip(t)
+	_asc_cache_stays_the_games_own(t)
 
 
 func _flat_world(alt := 300) -> PopWorld:
@@ -257,3 +259,107 @@ func _orphans_rise_without_a_rite(t) -> void:
 	var body := src.substr(at, 400)
 	t.check(body.find("_rise_stone_list(_reinc_orphan_rising)") < body.find("return"),
 		"stones: _tick_reincarnation rises the orphans before its no-rite early return")
+
+
+# A burning building's flames: the counters, the light each owns, the fire's look on
+# its building, and (the building fallen) over its rubble.
+func _flames_round_trip(t) -> void:
+	var models = ModelLoader.new()
+	models.load_models()
+	if not models.loaded:
+		t.skipped += 1
+		return
+	var a := _flame_main(models)
+	var hut := Node3D.new()
+	hut.position = Vector3(3, 1, 4)
+	hut.set_meta("stand_cell", Vector3i(40, 41, 0))
+	a.buildings_root.add_child(hut)
+	var id := hut.get_instance_id()
+	var lit: Array = []
+	for i in 2:
+		var f = load("res://render/BuildingFire.gd").new()
+		t.check(f.setup(models, Vector3(3 + i, 1, 4), 16.0, a.REINC_TURN_S, null), "flame: set up")
+		f.turn_driven = true
+		f.end_mark = a._flame_end_mark
+		a._fires.append(f)
+		a.buildings_root.add_child(f)
+		a._dyn_light_owners.append({"slot": i, "node": f})
+		f.set_meta(&"burn", id)
+		f.set_meta(&"burn_seat", a._burn_seat(hut))
+		lit.append(f)
+	for _k in 30:
+		a._fires_turn()
+	var s := SaveState.new()
+	SaveGame._policy(s, a)
+	s.encode(a, {})
+	for stands in [true, false]:
+		var what := "flame (%s)" % ("the hut stands" if stands else "the hut has fallen")
+		var b := _flame_main(models)
+		var hut2 := Node3D.new()
+		b.buildings_root.add_child(hut2)
+		var s2 := SaveState.new()
+		t.check(s2.from_bytes(s.to_bytes()), what + ": the snapshot decodes")
+		SaveGame._policy(s2, b)
+		SaveState.pouring = true
+		s2.apply(b)
+		SaveState.pouring = false
+		var made: Array = []
+		SaveGame._rebuild_flames(b, s2, made)
+		SaveGame._refill_nodes(s2)
+		SaveGame._finish_flames(b, s2, {id: hut2.get_instance_id()} if stands else {})
+		t.eq(made.size(), 2, what + ": both come back")
+		t.eq(b._fires.size(), 2, what + ": ...on Main's list")
+		for i in mini(2, b._fires.size()):
+			var fa = lit[i]
+			var fb = b._fires[i]
+			if fb == null:
+				t.check(false, what + ": a flame was lost")
+				continue
+			t.eq([fb.turns_left(), fb.c68, fb.c7e, fb.c82, fb.age_turns(), fb.turn_driven],
+				[fa.turns_left(), fa.c68, fa.c7e, fa.c82, 30, true], what + ": the same clock")
+			t.check(fb.position.is_equal_approx(fa.position) and fb._mesh.scale.is_equal_approx(fa._mesh.scale),
+				what + ": the same place and size")
+			t.check(fb.end_mark.is_valid() and fb.end_mark.get_object() == b, what + ": its end mark is the loading game's")
+			t.check(is_same(b._dyn_light_owners[i]["node"], fb), what + ": its light is still owned")
+		var burns: Array = b._bfire_vfx._burns if b._bfire_vfx != null else []
+		t.eq(burns.size(), 1, what + ": one fire look, both flames in it")
+		if burns.size() == 1:
+			t.eq((burns[0]["flames"] as Array).size(), 2, what + ": ...both flames")
+			t.check(is_equal_approx(float(burns[0]["age"]), 30.0 * a.REINC_TURN_S), what + ": ...as old as it was")
+			t.eq(int(burns[0]["bid"]) == hut2.get_instance_id(), stands, what + ": ...on the building only if it stands")
+			if not stands:
+				t.check((burns[0]["holder"] as Node3D).transform.is_equal_approx(hut.transform),
+					what + ": ...where the building stood")
+		b.free()
+	a.free()
+
+
+func _flame_main(models) -> Node:
+	var m = _fx_main(_flat_world(), null)
+	m.models = models
+	m.buildings_root = Node3D.new()
+	m.add_child(m.buildings_root)
+	return m
+
+
+# The Ascension mesh cache holds meshes, which a save cannot: it is never carried, and
+# one inside an older save is ignored (it came back full of nulls, and the tribe's
+# talon stones were drawn as the original's).
+func _asc_cache_stays_the_games_own(t) -> void:
+	var a = load("res://Main.gd").new()
+	a.ascension_models = load("res://render/AscensionModels.gd").new()
+	a.ascension_models._talon["carved:0"] = ArrayMesh.new()
+	var s := SaveState.new()
+	SaveGame._policy(s, a)
+	t.check(s.bind.has("ascension_models"), "the Ascension mesh cache is the running game's")
+	s.bind.erase("ascension_models")         # an older save carried it
+	s.encode(a, {})
+	SaveGame._drop_old_caches(s)
+	var b = load("res://Main.gd").new()
+	b.ascension_models = load("res://render/AscensionModels.gd").new()
+	var mesh := ArrayMesh.new()
+	b.ascension_models._talon["carved:0"] = mesh
+	s.apply(b)
+	t.check(is_same(b.ascension_models._talon.get("carved:0"), mesh), "...an older save's copy does not replace it")
+	a.free()
+	b.free()

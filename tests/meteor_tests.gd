@@ -404,6 +404,22 @@ func _prewarm_orb(t) -> void:
 				lit += 1
 	t.check(live >= 2, "the prewarm still draws the depth-free glow quads (%d) so their pipeline compiles" % live)
 	t.check(lit == 0, "...and every one of them is at intensity 0 (%d still lit would be an orb)" % lit)
+	# ...and what it throws up is drawn too small to see (it clears a low horizon).
+	var systems := 0
+	var seen := 0
+	var parts: Array = [parent]
+	for c in parent.get_children():
+		if c.get("_impact_node") != null:
+			parts.append(c.get("_impact_node"))
+	while not parts.is_empty():
+		var n: Node = parts.pop_back()
+		parts.append_array(n.get_children())
+		if n is GPUParticles3D and (n as GPUParticles3D).draw_pass_1 is QuadMesh:
+			systems += 1
+			if ((n as GPUParticles3D).draw_pass_1 as QuadMesh).size.x > 0.01:
+				seen += 1
+	t.check(systems >= 4, "the prewarm still builds its particle systems (%d)" % systems)
+	t.check(seen == 0, "...every one with quads far under a pixel (%d large)" % seen)
 	# Headless the tree is not live, so impact() never hung the impact node on the
 	# parent: free it ourselves or the run reports leaked instances.
 	for c in parent.get_children():

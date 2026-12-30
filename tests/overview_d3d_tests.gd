@@ -12,7 +12,6 @@ const PO = preload("res://render/PlanetOverview.gd")
 const SC = preload("res://render/StartCamera.gd")
 const St = preload("res://Settings.gd")
 const LR = preload("res://ui/LookRows.gd")
-const DM = preload("res://ui/DebugMenu.gd")
 const KT = preload("res://sim/KeyTable.gd")
 
 
@@ -182,14 +181,24 @@ func _look_key(t) -> void:
 	t.eq(s.overview_build, "d3d", "the default overview is D3DPopTB's")
 	t.check(s.set_look("faithful") and s.overview_build == "d3d",
 		"the faithful look keeps the D3D overview")
-	var found := false
-	for r in LR.ROWS:
-		if String(r["key"]) == "overview_build":
-			found = true
-			t.check("d3d" in r["choices"] and "poptb" in r["choices"] and not ("d3d_vertex" in r["choices"]),
-				"the Planet overview row cycles both builds")
-	t.check(found, "LookRows has the Planet overview row")
-	t.eq(DM.overview_text(null), "Direct3D", "Debug menu: the Overview row reads Direct3D by default")
+	t.check(LR.ROWS.all(func(r): return String(r["key"]) != "overview_build"),
+		"the globe view's build is not a menu choice")
+	# A settings file from when it was one: every place a saved Software could sit.
+	for preset in ["ascension", "faithful"]:
+		var old := ConfigFile.new()
+		old.set_value("graphics", "overview_build", "poptb")
+		old.set_value("look", "preset", preset)
+		for part in ["values", "snapshot", "custom"]:
+			old.set_value("look", part, {"overview_build": "poptb"})
+		var o = St.new()
+		o.load_look(old)
+		t.eq(o.overview_build, "d3d", "an old %s file's Software globe reads as Direct3D" % preset)
+		t.check(o.look_snapshot.get("overview_build", "d3d") == "d3d"
+			and o.look_custom.get("overview_build", "d3d") == "d3d",
+			"...and a look flip cannot bring it back")
+	var g = St.new()
+	g._apply_gfx_kv("overview_build", "poptb")
+	t.eq(g.overview_build, "poptb", "--gfx still reaches the software build's globe")
 	t.check(KT.is_overview_ease_key(KEY_ENTER, false, false, false)
 		and not KT.is_overview_ease_key(KEY_ENTER, true, false, false),
 		"plain Enter is event 0x15 (the eased toggle); Shift+Enter is not")

@@ -21,6 +21,7 @@ const CURVE_UNIFORMS := ["curve_k", "curve_focus", "curve_right_w", "curve_fwd_w
 	"curve_sinp", "curve_cosp"]
 
 static var _shaders := {}
+static var _surfaces := {}
 static var _tex := {}
 
 
@@ -31,6 +32,27 @@ static func shader(name: String) -> Shader:
 	sh.code = FileAccess.get_file_as_string(DIR + name + ".gdshader")
 	_shaders[name] = sh
 	return sh
+
+
+# The High quality look's lit version of one of the lava shaders (LAVA_HIGH), with
+# the traced shadows' light() when `traced` (LAVA_RAYS).
+static func lit_shader(name: String, traced: bool) -> Shader:
+	var key := name + (":rays" if traced else ":high")
+	if not _shaders.has(key):
+		var sh := Shader.new()
+		sh.code = shader(name).code.replace("shader_type spatial;",
+			"shader_type spatial;\n#define LAVA_HIGH" + ("\n#define LAVA_RAYS" if traced else ""))
+		_shaders[key] = sh
+	return _shaders[key]
+
+
+# One of the packed surface pictures in ascension_data/vfx, with its mipmaps.
+static func surface(name: String) -> ImageTexture:
+	if not _surfaces.has(name):
+		var img := Image.load_from_file("res://ascension_data/vfx/%s.png" % name)
+		img.generate_mipmaps()
+		_surfaces[name] = ImageTexture.create_from_image(img)
+	return _surfaces[name]
 
 
 static func material(name: String) -> ShaderMaterial:
@@ -49,6 +71,27 @@ static func copy_curve(src: Material, dst: ShaderMaterial) -> void:
 		var v = (src as ShaderMaterial).get_shader_parameter(u)
 		if v != null:
 			dst.set_shader_parameter(u, v)
+	_curved[dst.get_instance_id()] = weakref(dst)
+
+
+# Every material copy_curve has served, by instance id.
+static var _curved := {}
+
+
+# The camera has moved SINCE the looks ticked: give their ground materials the frame
+# the terrain now has. Main ticks the fire looks before it reads the camera keys, so
+# without this they were drawn one frame behind the ground: scrolling back sank the
+# near half of a flat sheet (cooled lava) under it, and brought it back on stopping.
+static func recurve(src: Material) -> void:
+	for id in _curved.keys():
+		var m: ShaderMaterial = (_curved[id] as WeakRef).get_ref()
+		if m == null:
+			_curved.erase(id)
+			continue
+		for u in CURVE_UNIFORMS:
+			var v = (src as ShaderMaterial).get_shader_parameter(u)
+			if v != null:
+				m.set_shader_parameter(u, v)
 
 
 # Fractional grid + height (wu) -> the UNDROPPED flat world point, rebased about

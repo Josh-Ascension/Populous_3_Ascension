@@ -42,7 +42,7 @@
 # on no shared RNG, plays no sound and writes no sim field (traced 2026-11-26).
 set -uo pipefail
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}"
+GODOT="${GODOT:-$("$(dirname "${BASH_SOURCE[0]}")/godot_bin.sh")}"
 LEVEL="${1:-2012}"
 TICKS="${2:-3000}"
 MODE="${3:-soak}"

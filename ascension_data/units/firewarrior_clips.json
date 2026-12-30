@@ -165,7 +165,7 @@
    ]
   },
   "7": {
-   "clip": "throw",
+   "clip": "fire_blast",
    "anim": "S_ANIM_SUPER_FIST_ATTACK",
    "cycles": 1
   },

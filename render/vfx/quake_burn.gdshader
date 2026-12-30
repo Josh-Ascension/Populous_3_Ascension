@@ -1,15 +1,19 @@
-// OURS (Ascension Earthquake look "rift"; render/vfx/QuakeFireField.gd). The
-// sim's burning strip, lit from above the terrain: an additive ember glow over
-// every cell the SIM has set burning (burn byte > 128), bright veins in a warped
-// Voronoi web so the ground reads as split and glowing rather than tinted, and
-// the whole thing flickering on TIME. RENDER ONLY. WHERE and HOW HOT is
-// heat_tex (R, one texel per grid cell, uploaded once a game turn); this adds
-// only the look, on top of the terrain's own burn rows (cliff0), which stay.
+// OURS (Ascension Earthquake look "rift"; render/vfx/QuakeFireField.gd,
+// docs/ascension/lava.md). The ground the SIM has set burning (burn byte > 128),
+// drawn as dark torn rock with embers down in its cracks, over the terrain's own
+// red burn rows (cliff0). RENDER ONLY. heat_tex R = this turn's heat, G = the
+// scorch it leaves, both one texel per grid cell, uploaded once a game turn. The
+// rock is a photographed one (Dark Rock, Poly Haven, CC0).
 // Mesh: one fixed grid, lifted onto alt_tex in the vertex shader (the quake
 // sinks the ground under it), curvature dropped per vertex as lava_flow does.
+// LAVA_HIGH: lit by the scene's sun and sky.
 shader_type spatial;
-render_mode unshaded, blend_add, depth_draw_never, cull_disabled, fog_disabled,
+#ifdef LAVA_HIGH
+render_mode blend_mix, depth_draw_never, cull_disabled, fog_disabled, world_vertex_coords;
+#else
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, fog_disabled,
 	world_vertex_coords;
+#endif
 
 uniform float curve_k = 0.0;
 uniform vec2 curve_focus = vec2(0.0);
@@ -20,39 +24,28 @@ uniform float curve_cosp = 1.0;
 
 uniform sampler2D heat_tex : filter_linear, repeat_disable;
 uniform sampler2D alt_tex : filter_nearest, repeat_disable;   // R32F, wu
+uniform sampler2D rock_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float n_cells = 30.0;
 uniform float lift = 0.05;
 uniform float glow = 1.0;
-uniform float fade = 1.0;
+uniform float fade_out = 1.0;
+
+const vec3 SUN = vec3(0.42, 0.78, -0.46);
+uniform float rift_heat = 0.0;            // the lava in the rift beside it
+uniform vec2 rift_n = vec2(0.0, -1.0);    // across the rift (grid axes)
+uniform vec2 rift_at = vec2(0.0);         // its middle, in this mesh's cells
+const vec3 ROCK = vec3(0.095, 0.078, 0.07);
 
 varying vec2 cell;
+varying vec3 v_wp;
 
-float hash(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-vec2 hash2(vec2 p) {
-	return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453);
-}
-float vnoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-}
-float vedge(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	float d1 = 8.0;
-	float d2 = 8.0;
-	for (int y = -1; y <= 1; y++) {
-		for (int x = -1; x <= 1; x++) {
-			vec2 g = vec2(float(x), float(y));
-			float d = length(g + hash2(i + g) - f);
-			if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
-		}
-	}
-	return d2 - d1;
-}
+#ifdef LAVA_HIGH
+#include "res://render/hq_light.gdshaderinc"
+#ifdef LAVA_RAYS
+#include "res://render/sun_rays.gdshaderinc"
+#endif
+#endif
+
 vec2 tuv(vec2 c) {
 	return (c + 0.5) / n_cells;
 }
@@ -72,6 +65,7 @@ float ground_at(vec2 c) {
 void vertex() {
 	cell = UV;
 	VERTEX.y = ground_at(UV) + lift;
+	v_wp = VERTEX;
 	if (curve_k > 0.0) {
 		vec2 d = VERTEX.xz - curve_focus;
 		float xv = dot(d, curve_right_w);
@@ -82,19 +76,44 @@ void vertex() {
 }
 
 void fragment() {
-	float h = texture(heat_tex, tuv(cell)).r;
-	if (h <= 0.01) {
+	vec4 ht = texture(heat_tex, tuv(cell));
+	if (ht.r <= 0.01 && ht.g <= 0.01) {
 		discard;
 	}
-	vec2 c = cell;
-	vec2 wv = vec2(vnoise(c * 0.8 + TIME * 0.05), vnoise(c * 0.8 + 7.0)) - 0.5;
-	float e = vedge(c * 1.9 + wv * 1.6);
-	float vein = 1.0 - smoothstep(0.0, 0.26, e);
-	float n = vnoise(c * 2.3 + vec2(0.0, -TIME * 0.6));
-	float flick = 0.72 + 0.28 * sin(TIME * 6.0 + n * 9.0 + hash(floor(c)) * 6.0);
-	float t = clamp(h * (0.55 + 0.7 * n) + vein * 0.35 * h, 0.0, 1.0);
-	vec3 col = mix(vec3(0.55, 0.06, 0.01), vec3(1.0, 0.34, 0.05), smoothstep(0.1, 0.5, t));
-	col = mix(col, vec3(1.0, 0.72, 0.22), smoothstep(0.5, 0.9, t));
-	float lum = (0.22 + 1.5 * vein) * h * flick * glow * fade;
-	ALBEDO = pow(col, vec3(2.2)) * lum;
+	vec3 n = normalize(cross(dFdy(v_wp), dFdx(v_wp)));
+	n *= n.y < 0.0 ? -1.0 : 1.0;
+	// Laid flat on level ground and upright on the scarp, so it never smears.
+	vec2 q = vec2(cell.x, -cell.y);
+	vec4 flat_r = texture(rock_tex, q * 0.36);
+	vec4 wall_r = texture(rock_tex, vec2(q.x - q.y, v_wp.y) * 0.36 + 0.37);
+	vec4 r = mix(flat_r, wall_r, smoothstep(0.86, 0.66, n.y));
+	vec2 b = r.ba * 2.0 - 1.0;
+	// Ragged by the rock's own height, never by the cell grid.
+	float body = smoothstep(0.0, 0.16, max(ht.r * 1.6, ht.g) - 0.62 + (r.g - 0.5) * 0.75);
+	// Embers: only the deepest cracks, breathing slowly, out as the sim's fire dies.
+	float crack = smoothstep(0.30, 0.10, r.g + 0.16 * (1.0 - r.r)) * smoothstep(0.25, 0.8, ht.r);
+	float beat = 0.8 + 0.2 * sin(TIME * 1.7 + cell.x * 2.1 + cell.y * 3.3);
+	vec3 fire = mix(vec3(0.45, 0.02, 0.002), vec3(1.0, 0.20, 0.015), crack * ht.r) * crack * beat * glow;
+	vec2 fromr = cell - rift_at;
+	float across = dot(fromr, rift_n);
+	float reach = 1.0 - smoothstep(4.0, 9.0, length(fromr));
+	fire += vec3(1.0, 0.17, 0.02) * rift_heat * reach * exp(-abs(across) * 1.1)
+			* mix(0.05, 0.42, r.r * r.g) * (0.35 + 0.65 * max(dot(n.xz, vec2(rift_n.x, -rift_n.y)), 0.0));
+	vec3 rock = ROCK * mix(0.3, 1.5, r.r) * mix(0.5, 1.1, r.g);
+	vec3 nn = normalize(n + vec3(b.x, 0.0, b.y) * 0.8);
+	ALPHA = body * fade_out;
+#ifdef LAVA_HIGH
+	ALBEDO = rock;
+	NORMAL = normalize((VIEW_MATRIX * vec4(nn, 0.0)).xyz);
+	ROUGHNESS = 0.85;
+	SPECULAR = 0.3;
+#ifdef LAVA_RAYS
+	rt_spec = SPECULAR;
+#endif
+	AO = 1.0;
+	IRRADIANCE = vec4(hq_ambient(nn, 1.0) * mix(0.4, 1.0, r.g), 1.0);
+	EMISSION = fire;
+#else
+	ALBEDO = rock * (0.45 + 1.0 * max(dot(nn, SUN), 0.0)) + fire;
+#endif
 }

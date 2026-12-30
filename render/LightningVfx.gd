@@ -35,6 +35,7 @@ static func prewarm_strike(parent: Node3D, world: PopWorld, v: String, at: Vecto
 	var imp: Node3D = make_strike(v, world, 0, 0, null, at)
 	parent.add_child(imp)
 	imp.call("_prewarm_extras", v)
+	hush_particles(imp)
 	return imp
 
 

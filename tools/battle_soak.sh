@@ -28,7 +28,7 @@
 set -u
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [ -z "${GODOT:-}" ] && [ -f "$HOME/.godot_env" ] && source "$HOME/.godot_env"
-GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}"
+GODOT="${GODOT:-$("$(dirname "${BASH_SOURCE[0]}")/godot_bin.sh")}"
 BS_TICKS="${BS_TICKS:-20000}"
 BS_TIMEOUT="${BS_TIMEOUT:-2400}"
 BS_SLOW_MS="${BS_SLOW_MS:-150}"

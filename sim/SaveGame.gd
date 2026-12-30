@@ -45,13 +45,17 @@ const STATICS := {
 # Main variables bound to the loading run's own object instead of saved: the
 # player's options and read-only data every load rebuilds the same.
 const MAIN_BIND := ["settings", "constants", "models", "atlas", "unit_anim",
-	"effect_sprites"]
+	"effect_sprites",
+	# The Ascension mesh caches: a mesh is not saved, so a carried cache came back
+	# holding nulls and drew the original's model in their place.
+	"ascension_models"]
 
 # Node scripts whose variables ARE saved (their nodes are rebuilt and the
 # state poured in): a person's sprite carries the animation clocks the sim
 # reads back (bank, frame, the stepper countdown, the freeze).
 const NODE_STATE := ["res://render/UnitSprite.gd", "res://audio/SfxPlayer.gd",
-	"res://render/BuildingSmoke.gd", "res://render/BuildingDebris.gd"]
+	"res://render/BuildingSmoke.gd", "res://render/BuildingDebris.gd",
+	"res://render/BuildingFire.gd"]
 
 const SKIP := {
 	# Main's building-pick memo (_building_at_screen): keyed by Godot's process
@@ -59,7 +63,10 @@ const SKIP := {
 	# memo could answer a later frame's pick with the saving run's pointer.
 	"res://Main.gd": ["_bpick_memo_frame", "_bpick_memo_pos", "_bpick_memo",
 		# The native route oracle's marker snapshot (derived; keyed by instance id).
-		"_oracle_markers", "_oracle_markers_key"],
+		"_oracle_markers", "_oracle_markers_key",
+		# The Ascension debris chunks, whose meshes a save cannot carry (they came
+		# back empty), and the falls being drawn: the loading run makes its own.
+		"_asc_debris", "_collapses"],
 	# The route planner's derived caches (RoutePlanner "THE PROBE MEMOS" and the
 	# on-foot early-out's land labels): stamped, so a loading run rebuilds them
 	# on its first search, and ~300 KB of packed arrays a save need not carry.
@@ -74,6 +81,8 @@ const SKIP := {
 	# A chimney's plume: its clocks, RNG and lifetime are saved; the sprite,
 	# the effect bank and the Ascension plume mesh are the rebuilt node's own.
 	"res://render/BuildingSmoke.gd": ["_fx", "_sprite", "_asc_mi"],   # _asc_mi: the Ascension plume, made on first use
+	# A flame: its counters and end mark are state; the model is the rebuilt node's own.
+	"res://render/BuildingFire.gd": ["_mesh", "_camera"],
 	# The sound bank: its two RNGs are state (which variant plays decides how
 	# long the sound lives), its tables and stream caches are the loading run's.
 	"res://audio/AudioBank.gd": ["sfx", "music", "events", "drones", "loaded", "low_bank",
@@ -496,7 +505,8 @@ const DUMP_IGNORE := [
 	"._spell_rope",           # the Ascension spell-rope VFX node (render only, built on first use)
 	"._pile_meshes[",         # wood-pile mesh cache (render only, built on first use)
 	"._blizzard_fx", "._bliz_tinted", "._bliz_roofs", "*[frost_age]",   # the Blizzard's look (render only, rebuilt on load)
-	"._asc_debris", "._debris_dress", "._debris_fades",   # the Ascension debris look (render only)
+	"._asc_debris", "._debris_dress", "._debris_fades", "._collapses",   # the Ascension debris look (render only)
+	"._curved_asc",           # how many Ascension materials have the curvature so far (render only)
 	"._bpick_memo",           # the building-pick memo, per process frame (render only, not saved)
 	"._info_popup_subject[person]", "._popup_rest.key[person]",   # hover popup's subject: a node instance id (per process; UI only)
 	"._bolt_mesh", "._bolt_plain_mat", "._bolt_glow_mat",   # the lightning look, made on
@@ -578,6 +588,7 @@ static func physics_hook(main: Object) -> bool:
 
 static func apply(main: Object, s: SaveState) -> void:
 	var t0 := Time.get_ticks_msec()
+	_drop_old_caches(s)
 	# The fresh level may already be in its opening planet view (the start
 	# camera enters it on the first tick): leave it cleanly first, so its
 	# node, sound mode and panel state are the ordinary ones the snapshot
@@ -626,10 +637,12 @@ static func apply(main: Object, s: SaveState) -> void:
 			s.live[sid2] = sites[pid]
 	_rebuild_smokes(main, s, made)
 	_rebuild_debris(main, s, made)
+	_rebuild_flames(main, s, made)
 	# Put every new node where the snapshot had it, and its own state in.
 	_refill_nodes(s)
 	_finish_unit_sprites(s)
 	_finish_smokes(s)
+	_finish_flames(main, s, id_map)
 	_rebuild_piles(main, made)
 	_rebuild_pillars(main, s, made)
 
@@ -666,6 +679,15 @@ static func apply(main: Object, s: SaveState) -> void:
 			left[key] = int(left.get(key, 0)) + 1
 	for k in left:
 		print("SAVE_LOAD unrebuilt %s x%d" % [k, int(left[k])])
+
+
+# A save from before the Ascension mesh caches were bound (MAIN_BIND) carries them:
+# use the running game's.
+static func _drop_old_caches(s: SaveState) -> void:
+	for i in range(2, s.recs.size()):
+		if int(s.recs[i][0]) == SaveState.T_OBJ and int(s.parents[i][0]) == 1 \
+				and String(s.recs[i][1]) == "res://render/AscensionModels.gd":
+			s.recs[i] = [SaveState.T_BIND, "ascension_models"]
 
 
 static func _has_kept_descendant(n: Node, keep: Dictionary) -> bool:
@@ -947,6 +969,57 @@ static func _rebuild_debris(main: Object, s: SaveState, made: Array) -> void:
 		(main as Node).add_child(piece)
 		s.live[sid] = piece
 		made.append(piece)
+
+
+# Flames (render/BuildingFire.gd): a burning building's, a burning tree's, a scorch's.
+# Each is a node whose counter, end mark and death are sim events, and the owner of
+# a dynamic light, so a load that lost them put the fire out and its light with it.
+# _refill_nodes re-lists them (Main._fires, _ground_flames, the light owners).
+static func _rebuild_flames(main: Object, s: SaveState, made: Array) -> void:
+	for sid in s.unresolved_nodes:
+		if s.live[sid] != null or String(s.recs[sid][2]) != "res://render/BuildingFire.gd":
+			continue
+		var par := s.node_parent(sid)
+		var vals := _node_vars(s, sid)
+		if par == null or not vals.has("_target"):      # a save from before flames were kept
+			continue
+		var scr = load("res://render/BuildingFire.gd")
+		var f = scr.new()
+		var at: Transform3D = s.node_builtins(sid).get("transform", Transform3D.IDENTITY)
+		if not f.setup(main.get("models"), at.origin, float(vals["_target"]) * scr.SIZE_DIVISOR,
+				float(vals.get("_turn_s", 1.0 / 12.0)), main.get("camera")):
+			f.free()
+			continue
+		for m in ["burn", "burn_seat", "shade_at", "ground_moved"]:
+			var mv = s.node_meta(sid, m)
+			if mv != null:
+				f.set_meta(m, mv)
+		par.add_child(f)
+		s.live[sid] = f
+		made.append(f)
+
+
+# Once the saved counters are in: the size they give, the shade each leaves when it
+# dies, and the look of a burning building (its flames grouped as they were lit).
+static func _finish_flames(main: Object, s: SaveState, id_map: Dictionary) -> void:
+	var burns := {}
+	for sid in s.unresolved_nodes:
+		var f = s.live[sid]
+		if f == null or String(s.recs[sid][2]) != "res://render/BuildingFire.gd":
+			continue
+		f.call("_apply_scale")
+		if f.has_meta("shade_at"):
+			main.call("_flame_shade_ends", f)
+		if f.has_meta("burn"):
+			var old := int(f.get_meta("burn"))
+			if not burns.has(old):
+				burns[old] = []
+			burns[old].append(f)
+	for old in burns:
+		var id := int(id_map.get(old, old))
+		for f in burns[old]:
+			f.set_meta("burn", id)
+		main.call("_relight_burn", instance_from_id(id) if id_map.has(old) else null, burns[old])
 
 
 # A node record's saved variables, decoded by name.

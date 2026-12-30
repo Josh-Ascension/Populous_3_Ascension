@@ -32,6 +32,10 @@ JUGGLE=${JUGGLE:-$REPO/ascension/meshy/spy_juggle_motion_v1/clip.fbx}
 DEATHS=
 for n in generic_back_thrown generic_back_stagger generic_knees_side generic_twist_face generic_crumple \
 	lightning fire melee blast swarm; do DEATHS="$DEATHS d_${n#generic_}=${DEATH_DIR:-$REPO/ascension/meshy/death_motions_v1}/$n.fbx"; done
+# The signature moves of the firewarrior, the preacher and the warrior: Meshy text-to-motion takes cut
+# together by tools/blender/compose_unit_motions.py (docs/ascension/units.md "Signature moves").
+. "$REPO/tools/blender/signature_clips.sh"
+FIGHT=${FIGHT:-$REPO/ascension/meshy/fight_motions_v1/composed}
 TMP=${TMPDIR:-/tmp}/retarget_units
 mkdir -p "$OUT" "$TMP"
 one() { # unit  source-glb  [extra fix_unit_hand_weights.py flags]
@@ -40,18 +44,22 @@ one() { # unit  source-glb  [extra fix_unit_hand_weights.py flags]
 	eat=
 	[ "$u" != wildman ] || eat="eat=$B/wildman_eat_motion.fbx"
 	[ "$u" != spy ] || eat="juggle=$JUGGLE"
+	bvh=
+	for n in $(signature_takes "$u"); do bvh="$bvh $n=$FIGHT/$n.bvh"; done
+	[ -z "$bvh" ] || bvh="--bvh $bvh"
 	"$BLENDER" -b --factory-startup --python "$REPO/tools/blender/retarget_unit_clips.py" -- \
 		--src-rig "$B/brave_rigged.glb" --clips "$B/brave_clips_a.glb" "$B/brave_clips_b.glb" "$B/brave_clips_c_idles.glb" \
 		--walk "$B/brave_walk.glb" --run "$B/brave_run.glb" \
-		--mixamo $MXF --smpl pray="$B/brave_pray_motion.fbx" spirit="$B/spirit_rise_motion.fbx" drown="$DROWN" $DEATHS $eat \
+		--mixamo $MXF --smpl pray="$B/brave_pray_motion.fbx" spirit="$B/spirit_rise_motion.fbx" drown="$DROWN" $DEATHS $eat $bvh \
 		--target "$src" --out "$TMP/$u.glb" --report "$OUT/${u}_report.json"
+	# the warrior's weights are his own (tools/blender/build_warrior.sh): nothing to repair
+	[ "$u" != warrior ] || { mv "$TMP/$u.glb" "$OUT/$u.glb"; return 0; }
 	"$BLENDER" -b --factory-startup --python "$REPO/tools/blender/fix_unit_hand_weights.py" -- "$TMP/$u.glb" "$@"
 	mv "$TMP/${u}_fixed.glb" "$OUT/$u.glb"
 }
-# ONLY=<unit> runs just that one. The shield warrior's sword and shield are fused to
-# the body, so he gets the rigid prop pass (docs/ascension/units.md).
+# ONLY=<unit> runs just that one. The warrior is the rigged model of tools/blender/build_warrior.sh.
 A=$V1/animated
-one warrior "$A/Meshy_AI_Tribal_Shield_Warrior_sword_20261103_animated_mixamo_All_animation.glb" --rigid-props auto
+one warrior "${WARRIOR:-$V1/warrior_shieldbearer/rigged.glb}"
 one preacher "$A/Meshy_AI_Turbaned_Desert_Warrior_20261103_animated_mixamo_All_animation_fixed.glb"
 one wildman "$A/Meshy_AI_Caveborn_Titan_20261103_animated_mixamo_All_animation_fixed.glb"
 one spy "$A/Meshy_AI_Hooded_Wanderer_Figure_Sheet_20261103_animated_mixamo_All_animation_fixed.glb"

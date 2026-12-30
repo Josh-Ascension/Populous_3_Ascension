@@ -98,13 +98,17 @@ func has_chunk() -> bool:
 
 # Is the chunk what this piece draws right now?
 func chunk_drawn() -> bool:
-	return chunks_on and has_chunk()
+	return chunks_on and has_chunk() and not has_meta(&"unseen")
 
 
 # Show the chunk or the polygon, by `chunks_on`.
 func apply_style() -> void:
 	var c := chunk_node()
 	if c == null:
+		return
+	if has_meta(&"unseen"):          # a fall is drawn in its place (Main._collapse_begin)
+		c.visible = false
+		poly_node().visible = false
 		return
 	c.visible = chunks_on
 	var p := poly_node()

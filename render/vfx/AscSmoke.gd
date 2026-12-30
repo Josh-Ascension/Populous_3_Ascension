@@ -3,7 +3,7 @@ extends RefCounted
 # OURS: THE ASCENSION SMOKES. Draw-only; the simulation never sees any of it.
 #
 #   * CHIMNEY smoke (Settings.chimney_smoke = "ascension", drawn by
-#     render/BuildingSmoke.gd): thin, wispy, drifting puffs out of an occupied
+#     render/BuildingSmoke.gd): billows of simulated smoke out of an occupied
 #     hut's chimney. One static mesh of PUFFS quads shared by every hut, one
 #     shared ShaderMaterial (asc_chimney_smoke.gdshader animates every puff on
 #     the GPU), and per hut only two INSTANCE uniforms - its density and seed.
@@ -17,9 +17,10 @@ extends RefCounted
 #     one continuous fire. Its strength follows the sim entry's scale and life.
 
 const FireKit = preload("res://render/vfx/FireKit.gd")
+const SimSmoke = preload("res://render/vfx/SimSmoke.gd")
 const BuildingFireVfx = preload("res://render/vfx/BuildingFireVfx.gd")
 
-const PUFFS := 18
+const PUFFS := 16
 const CHIMNEY_SHADER := "res://render/vfx/asc_chimney_smoke.gdshader"
 # The plume moves its vertices on the GPU: cover how far it can rise and drift
 # (life 6.5 s x rise 0.55 ~ 3.6 up, the wind ~2.4 across, puffs ~1 wide).
@@ -78,6 +79,7 @@ static func chimney_material() -> ShaderMaterial:
 		return _mat
 	_mat = ShaderMaterial.new()
 	_mat.shader = load(CHIMNEY_SHADER)
+	_mat.set_shader_parameter("sheet", SimSmoke._burst_sheet())
 	return _mat
 
 
@@ -117,6 +119,12 @@ static func ruin_strength(scale_frac: float, life: int, life0: int) -> float:
 const RUIN_COLOUR := Color(0.07, 0.065, 0.06, 0.85)   # near-black soot (2026-11-20: darker, denser)
 const RUIN_WARM := 0.12
 const RUIN_PUFFS := 28          # the Blaze billow has 12; a ruin column reads denser
+
+
+# The same column from the smoke simulation (Settings.fire_smoke = "volume").
+static func make_ruin_column(parent: Node3D) -> MeshInstance3D:
+	return SimSmoke.make(parent, {"height": 4.6, "r0": 0.75, "r1": 1.7, "solid": 11.0, "warm": 0.05,
+		"c_smoke": Color(0.33, 0.31, 0.30), "c_shade": Color(0.07, 0.065, 0.065)})
 
 
 static func make_ruin(parent: Node3D) -> GPUParticles3D:

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fetch godot-cpp at the pinned commit into native/godot-cpp (git-ignored).
 # godot-4.5-stable: its extension API loads in Godot 4.5 and every later 4.x,
-# 4.6.3 included (compatibility_minimum 4.5 in populous_native.gdext.cfg).
+# 4.8 included (compatibility_minimum 4.5 in populous_native.gdext.cfg).
 set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/godot-cpp"
 TAG=godot-4.5-stable

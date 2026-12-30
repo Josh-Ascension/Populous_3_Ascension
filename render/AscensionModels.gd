@@ -507,7 +507,7 @@ const TEX_READY := &"asc_tex_ready"   # meta on a texture model_texture() made
 static var _tex_compress := -1
 
 
-# Godot 4.6.3's Metal driver samples RGB565 with red and blue swapped: an orange
+# Godot's Metal driver (4.6.3 and 4.8) samples RGB565 with red and blue swapped: an orange
 # texel draws blue, and a normal map lights the model from the wrong side (level
 # 25's roofs and trees went pale and green on an M1). Macs keep RGB8, which
 # still leaves level 25 ~230 MB better off than two copies did.
@@ -871,18 +871,31 @@ static func yard_gain_for(look: String) -> float:
 	return 0.0
 
 
+# `sh` with `define` added, one Shader for each result: a new one for each copy would
+# be compiled each time. `sh` may be on the spells' light field already, and the
+# sweep that puts it there cannot know a copy: that define comes out, as twice does
+# not compile.
+var _variants := {}            # code -> Shader
+
+
+func _with_define(sh: Shader, define: String) -> Shader:
+	var code := sh.code.replace("\n#define VFX_LIGHTS\n", "\n")
+	var head := "shader_type spatial;"
+	var at := code.find(head) + head.length()
+	code = code.substr(0, at) + "\n#define " + define + code.substr(at)
+	if not _variants.has(code):
+		_variants[code] = Shader.new()
+		_variants[code].code = code
+	return _variants[code]
+
+
 # The yard variant of material `base` (same texture, same parameters), built once.
 func yard_material(base: ShaderMaterial) -> ShaderMaterial:
 	if _yard_of.has(base):
 		return _yard_of[base]
 	var ym: ShaderMaterial = base.duplicate()
 	ym.set_meta(&"yard", true)
-	var code: String = base.shader.code
-	var head := "shader_type spatial;"
-	var at := code.find(head) + head.length()
-	var sh := Shader.new()
-	sh.code = code.substr(0, at) + "\n#define ASC_YARD" + code.substr(at)
-	ym.shader = sh
+	ym.shader = _with_define(base.shader, "ASC_YARD")
 	ym.set_shader_parameter("yard_gain", yard_gain_for(yard_look))
 	_materials.append(ym)
 	_yard_mats.append(ym)
@@ -1621,6 +1634,35 @@ func debris_materials(model: String, choice: String) -> Array:
 	if finished == null:
 		return []
 	return [_stage_material(file, t, finished, false), _stage_material(file, t, finished, true)]
+
+
+# The materials one fall of `model` draws with (render/BuildingCollapse.gd), by
+# surface name: debris_materials' own two and the yard floor's, made to replay the
+# movement `table`. Built once per `key` and kept, as every material here is.
+var _collapse_mats := {}
+
+
+func collapse_materials(model: String, choice: String, key: String, table: Image,
+		ground: Texture2D) -> Dictionary:
+	if _collapse_mats.has(key):
+		return _collapse_mats[key]
+	var two := debris_materials(model, choice)
+	if two.is_empty():
+		return {}
+	var tab := ImageTexture.create_from_image(table)
+	var out := {}
+	for e in [["tribe", two[0]], ["wood", two[1]], ["yard", yard_material(two[0])]]:
+		var sm: ShaderMaterial = (e[1] as ShaderMaterial).duplicate()
+		sm.shader = _with_define(sm.shader, "ASC_COLLAPSE")
+		sm.set_shader_parameter("collapse_tab", tab)
+		sm.set_shader_parameter("collapse_ground", ground)
+		_materials.append(sm)
+		if e[0] == "yard":
+			_yard_mats.append(sm)
+		out[e[0]] = sm
+	out["cap"] = out["wood"]
+	_collapse_mats[key] = out
+	return out
 
 
 # The Meshy `kind` ("c" construction / "d" damage) stage `stage` (0..3) of

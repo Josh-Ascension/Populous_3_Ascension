@@ -14,7 +14,7 @@ config/name="Populous: Ascension"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="Populous Ascension"
 run/main_scene="res://Main.tscn"
-config/features=PackedStringArray("4.6")
+config/features=PackedStringArray("4.8")
 config/icon="res://icon/app_icon.png"
 config/macos_native_icon="res://icon/app_icon.icns"
 config/windows_native_icon="res://icon/app_icon.ico"
@@ -36,6 +36,10 @@ timers/tooltip_delay_sec=86400.0
 [rendering]
 
 textures/vram_compression/import_etc2_astc=true
+; Godot 4.8's texture streaming adds a buffer write to every textured pixel
+; (godotengine/godot issue 125124). The game loads its own textures at run time,
+; so nothing here could stream anyway.
+textures/streaming/enabled=false
 
 textures/canvas_textures/default_texture_filter=0
 anti_aliasing/quality/msaa_3d=2
@@ -133,4 +137,48 @@ asc_horizon={
 asc_sky={
 "type": "vec4",
 "value": Vector4(1, 1, 1, 0)
+}
+asc_murk={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+rt_mask={
+"type": "sampler2D",
+"value": ""
+}
+rt_now={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+rt_vp0={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+rt_vp1={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+rt_vp2={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+rt_vp3={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+rt_curve={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+rt_axes={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+rt_curve_was={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+rt_axes_was={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
 }

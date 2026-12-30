@@ -60,7 +60,7 @@ void process() {
 	if (mode == 0) {
 		float rr = r0 * (1.2 + 3.0 * life * (0.5 + s1));
 		float a = a0 + spin * life * LIFETIME * (1.6 - life);
-		p = vec3(cos(a) * rr, 0.05 + 0.7 * life * (0.3 + s2), sin(a) * rr);
+		p = vec3(cos(a) * rr, 0.05 + 0.7 * life * (0.3 + s2), -sin(a) * rr);   // the way the cloud above turns
 		sc = size * (0.6 + 1.4 * life) * (0.7 + 0.6 * s2);
 		c.a *= smoothstep(0.0, 0.15, life);
 	} else if (mode == 1) {
@@ -68,7 +68,7 @@ void process() {
 		float out_t = max(life * 1.25 - 1.0, 0.0) * 4.0;   // flung from the mouth
 		float rr = funnel_r(h) * (1.1 + 1.1 * s1) + 0.1 * s2 + out_t * 2.5;
 		float a = a0 + spin * life * LIFETIME * 1.5 / max(rr * 0.6, 0.35);
-		p = vec3(cos(a) * rr, h - out_t * out_t * 1.2, sin(a) * rr);
+		p = vec3(cos(a) * rr, h - out_t * out_t * 1.2, -sin(a) * rr);
 		sc = size * (0.5 + s2);
 		c.a *= smoothstep(0.0, 0.05, life) * (1.0 - smoothstep(0.85, 1.0, life));
 	} else {

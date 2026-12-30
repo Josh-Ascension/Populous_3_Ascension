@@ -40,7 +40,7 @@
 # 6. List the PCK and FAIL if anything derived from the original game is in it
 #    (the one sanctioned exception: release/level_variants.json, step 1).
 #
-# Needs: Godot 4.6.3 with the platform's export template installed, python3
+# Needs: Godot 4.8 with the platform's export template installed, python3
 # (mac: with pyinstaller/pefile/capstone/Pillow). Outputs are never committed.
 set -euo pipefail
 
@@ -108,7 +108,11 @@ esac
 NATIVE_DIR="${NATIVE_DIR:-$PROJ/native/bin}"
 [ -f "$NATIVE_DIR/$NATIVE_LIB" ] || {
 	echo "BUILD FAILED: no $NATIVE_DIR/$NATIVE_LIB (scons -C native platform=... target=template_release; native/README.md)"; exit 2; }
-GODOT="${GODOT:-$(command -v godot || echo /Applications/Godot.app/Contents/MacOS/Godot)}"
+# The Mac's traced sun shadows for the High quality look (render/SunRays.gd).
+RAYS_LIB="libsun_rays.macos.arm64.dylib"
+[ "$PLATFORM" != mac ] || [ -f "$PROJ/native/bin/$RAYS_LIB" ] || {
+	echo "BUILD FAILED: no native/bin/$RAYS_LIB (native/build_sun_rays.sh)"; exit 2; }
+GODOT="${GODOT:-$("$(dirname "${BASH_SOURCE[0]}")/../godot_bin.sh")}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/popbuild.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 STAGE="$WORK/stage"
@@ -153,7 +157,7 @@ echo "== 2. export $PRESET (first import of the stage takes a few minutes)"
 mkdir -p "$STAGE/ascension_data"
 git show "$REV":ascension_data/shader_manifest.json > "$STAGE/ascension_data/shader_manifest.json"
 "$GODOT" --headless --path "$STAGE" -s res://tools/release/bake_shaders.gd -- \
-	res://release/baked_shaders.tres > "$WORK/bake.log" 2>&1 || {
+	res://release/baked_shaders.tres $([ "$PLATFORM" = mac ] && echo --rays) > "$WORK/bake.log" 2>&1 || {
 	tail -20 "$WORK/bake.log"; echo "BUILD FAILED: no shader list to bake"; exit 1; }
 if [ "$PLATFORM" = mac ]; then
 	"$GODOT" --path "$STAGE" --rendering-driver metal --export-release "$PRESET" "$WORK/export.zip" \
@@ -175,9 +179,10 @@ if [ "$PLATFORM" = mac ]; then
 	# Godot's loader looks in Contents/Frameworks for a library the PCK cannot
 	# hold (sim/NativeRoute.gd beside_exe); codesign (step 5) seals it there.
 	mkdir -p "$APP/Contents/Frameworks"
-	cp "$NATIVE_DIR/$NATIVE_LIB" "$APP/Contents/Frameworks/"
+	cp "$NATIVE_DIR/$NATIVE_LIB" "$PROJ/native/bin/$RAYS_LIB" "$APP/Contents/Frameworks/"
 	PCK="$(find "$DEST" -maxdepth 1 -name '*.pck' | head -1)"
 	python3 tools/release/check_baked_shaders.py "$PCK" ascension_data/shader_manifest.json metal
+	python3 tools/release/check_baked_shaders.py "$PCK" ascension_data/shader_manifest_high.json metal
 else
 	APP="$WORK/PopulousAscension"
 	EXE="PopulousAscension.exe"; [ "$PLATFORM" = linux ] && EXE="PopulousAscension.x86_64"
@@ -191,6 +196,7 @@ else
 	cp "$NATIVE_DIR/$NATIVE_LIB" "$APP/"      # sim/NativeRoute.gd beside_exe
 	PCK="$APP/PopulousAscension.pck"
 	python3 tools/release/check_baked_shaders.py "$PCK" ascension_data/shader_manifest.json vulkan
+	python3 tools/release/check_baked_shaders.py "$PCK" ascension_data/shader_manifest_high.json vulkan
 fi
 
 echo "== 3. ascension_data.zip"
@@ -245,6 +251,8 @@ if grep -E " (res://)?(gamedata|gamefiles|oldgamefiles|tests|docs)/" "$WORK/pck.
 fi
 grep -q "native/populous_native.gdext.cfg" "$WORK/pck.txt" || {
 	echo "BUILD FAILED: the PCK has no native/populous_native.gdext.cfg (the route library would never load)"; exit 1; }
+grep -q "native/sun_rays.gdext.cfg" "$WORK/pck.txt" || {
+	echo "BUILD FAILED: the PCK has no native/sun_rays.gdext.cfg (High's shadows would never be traced)"; exit 1; }
 echo "PCK: $(wc -l < "$WORK/pck.txt") entries, $(du -h "$PCK" | cut -f1)"
 
 ZIP="$OUT/PopulousAscension-$ID-$SUFFIX.zip"

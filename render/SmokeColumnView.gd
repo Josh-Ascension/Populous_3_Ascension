@@ -36,6 +36,7 @@ const SpriteAnchor = preload("res://render/SpriteAnchor.gd")
 const DrawClock = preload("res://sim/DrawClock.gd")
 const SmokeColumn = preload("res://sim/SmokeColumn.gd")
 const AscSmoke = preload("res://render/vfx/AscSmoke.gd")
+const SimSmoke = preload("res://render/vfx/SimSmoke.gd")
 
 static var d3d_blend := true        # Settings.smoke_blend == "d3d" (Main sets it)
 # THE LOOK (OURS, Settings.ruin_smoke == "ascension"; Main sets it every frame):
@@ -54,6 +55,8 @@ var _sprite: Sprite3D = null
 var _frame := 0
 var _per_texel := 0.0
 var _billow: GPUParticles3D = null  # the Ascension column, made on first use
+var _column: MeshInstance3D = null  # the simulated one (Settings.fire_smoke)
+var _age := 0.0
 var _life0 := 0                     # the entry's life when this view first saw it
 var _linger := 0.0                  # seconds since the entry ran out (Ascension)
 const RUIN_LINGER_S := 5.0          # the billow's particle lifetime
@@ -91,6 +94,8 @@ func scale_fraction() -> float:
 func is_done() -> bool:
 	if int(entry.get("life", 0)) > 0:
 		return false
+	if _column != null and _column.visible:
+		return _linger >= RUIN_LINGER_S
 	return _billow == null or not _billow.visible or _linger >= RUIN_LINGER_S
 
 
@@ -100,6 +105,8 @@ func ascension_strength() -> float:
 
 
 func is_ascension_drawn() -> bool:
+	if _column != null and _column.visible:
+		return true
 	return _billow != null and _billow.visible and _billow.emitting
 
 
@@ -108,6 +115,19 @@ func _apply_ascension() -> void:
 		_sprite.visible = false
 	scale = Vector3.ONE                 # the billow is sized in world units
 	var k := ascension_strength()
+	if SimSmoke.on:
+		if _billow != null:
+			_billow.emitting = false
+			_billow.visible = false
+		if _column == null:
+			if k <= 0.0:
+				return
+			_column = AscSmoke.make_ruin_column(self)
+		SimSmoke.drive(_column, float(Time.get_ticks_msec()) / 1000.0 + float(get_instance_id() % 97),
+			clampf(k, 0.35, 1.0), _age + 1.6, _linger if int(entry.get("life", 0)) <= 0 else -1.0)
+		return
+	if _column != null:
+		_column.visible = false
 	if _billow == null:
 		if k <= 0.0:
 			return
@@ -130,6 +150,8 @@ func _apply() -> void:
 	if _billow != null:
 		_billow.emitting = false
 		_billow.visible = false
+	if _column != null:
+		_column.visible = false
 	var s := maxf(scale_fraction(), 0.0)
 	var id := SmokeColumn.SPRITE_BASE + (_frame % SmokeColumn.SPRITE_FRAMES)
 	var tex: ImageTexture = _fx.texture_for_tint_d3d(id, SmokeColumn.TINT) if d3d_blend \
@@ -148,6 +170,7 @@ func _apply() -> void:
 
 
 func _process(delta: float) -> void:
+	_age += delta
 	if int(entry.get("life", 0)) <= 0:
 		_linger += delta
 	if anchor.is_valid():
