@@ -54,9 +54,11 @@ The main campaign spans 25 worlds, with another 12 in **Undiscovered Worlds**.
 The [current beta](https://github.com/Josh-Ascension/Populous_3_Ascension/releases)
 runs on **64-bit Windows**, **Macs with Apple silicon** (M1 or later,
 macOS 13 or newer) and **64-bit Linux** (x86_64, distributions from
-2022 onwards). It requires
-*Populous: The Beginning* version **1.02**, from **GOG** or **Steam** (both
-ship the same files), and about **2 GB of free disk space**.
+2022 onwards). It needs your own copy of *Populous: The Beginning*.
+Version **1.02** from **GOG** or **Steam** is the safest choice. Setup also
+accepts some other versions, including the US 1.01 release and copies with the
+community 1.03 patch or D3D fix. It can't read the European, Italian or Russian
+1.01 versions. Allow about **2 GB of free disk space**.
 
 ### Windows
 
