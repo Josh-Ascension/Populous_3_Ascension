@@ -10,9 +10,11 @@ ground up in Godot 4. [Relive the original campaign](#playing) as you
 remember it, or experience the world of Populous in a whole new light
 with **Ascension**.
 
-![The opening flyby of the first level, playing side by side, with Ascension on the left and Faithful on the right](media/readme/level1_flyby.webp)
+https://github.com/user-attachments/assets/e8faf586-2311-4432-8298-cf2fdd840f65
 
-*Ascension on the left, Faithful on the right.*
+*The opening flyby of level 1 in Ascension.*
+
+[Watch it in 4K on YouTube](https://youtu.be/V7C46wHxEIY)
 
 **Faithful** recreates the look and feel of the 1998 game, from the
 original menus and sprites to the timing of a fight.
@@ -41,16 +43,6 @@ Close the menu and press `]` to open the second spell page.
 </table>
 
 ![Ascension models of a house, guard tower, warrior hut, boat hut and the Vault of Knowledge](media/readme/village.jpg)
-
-
-
-https://github.com/user-attachments/assets/e8faf586-2311-4432-8298-cf2fdd840f65
-
-
-
-*The opening flyby of level 1 in Ascension.*
-
-[Watch it in 4K on YouTube](https://youtu.be/V7C46wHxEIY)
 
 ## Campaigns
 
