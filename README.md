@@ -42,6 +42,16 @@ Close the menu and press `]` to open the second spell page.
 
 ![Ascension models of a house, guard tower, warrior hut, boat hut and the Vault of Knowledge](media/readme/village.jpg)
 
+
+
+https://github.com/user-attachments/assets/e8faf586-2311-4432-8298-cf2fdd840f65
+
+
+
+*The opening flyby of level 1 in Ascension.*
+
+[Watch it in 4K on YouTube](https://youtu.be/V7C46wHxEIY)
+
 ## Campaigns
 
 Both campaigns use the original maps, AI scripts and level progression.
